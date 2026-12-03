@@ -1,119 +1,357 @@
 "use client";
 
-import { useState } from "react";
-import { RotateCcw, ShieldCheck } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
+import {
+  countNeighborMines,
+  isMine,
+  parseSeed,
+  positionKey,
+  SECTOR_SIZE,
+  type Position,
+} from "@/lib/world";
 
-const GRID_SIZE = 10;
-const MINE_COUNT = 15;
-const CELL_COUNT = GRID_SIZE * GRID_SIZE;
+const CELL_COUNT = SECTOR_SIZE * SECTOR_SIZE;
 const COLUMNS = "ABCDEFGHIJ";
+const MIN_ZOOM = 0.7;
+const MAX_ZOOM = 1.5;
 
-type World = {
-  mines: boolean[];
-  seed: number;
-};
+type PointerPoint = { x: number; y: number };
 
-function createWorld(seed: number, safeCell: number): World {
-  let state = seed;
-  const random = () => {
-    state += 0x6d2b79f5;
-    let value = state;
-    value = Math.imul(value ^ (value >>> 15), value | 1);
-    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
-    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-  };
-
-  const candidates = Array.from({ length: CELL_COUNT }, (_, index) => index).filter(
-    (index) => index !== safeCell,
-  );
-
-  for (let index = candidates.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(random() * (index + 1));
-    [candidates[index], candidates[swapIndex]] = [
-      candidates[swapIndex],
-      candidates[index],
-    ];
-  }
-
-  const mines = Array.from({ length: CELL_COUNT }, () => false);
-  for (const index of candidates.slice(0, MINE_COUNT)) {
-    mines[index] = true;
-  }
-
-  return { mines, seed };
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
 }
 
-function countNeighborMines(mines: boolean[], cell: number) {
-  const row = Math.floor(cell / GRID_SIZE);
-  const column = cell % GRID_SIZE;
-  let count = 0;
-
-  for (let rowOffset = -1; rowOffset <= 1; rowOffset += 1) {
-    for (let columnOffset = -1; columnOffset <= 1; columnOffset += 1) {
-      if (rowOffset === 0 && columnOffset === 0) continue;
-
-      const neighborRow = row + rowOffset;
-      const neighborColumn = column + columnOffset;
-      if (
-        neighborRow >= 0 &&
-        neighborRow < GRID_SIZE &&
-        neighborColumn >= 0 &&
-        neighborColumn < GRID_SIZE &&
-        mines[neighborRow * GRID_SIZE + neighborColumn]
-      ) {
-        count += 1;
-      }
-    }
-  }
-
-  return count;
-}
-
-function cellName(index: number) {
-  const row = Math.floor(index / GRID_SIZE) + 1;
-  const column = COLUMNS[index % GRID_SIZE];
-  return `${column}${row}`;
+function pointDistance(first: PointerPoint, second: PointerPoint): number {
+  return Math.hypot(first.x - second.x, first.y - second.y);
 }
 
 export function GameBoard() {
-  const [world, setWorld] = useState<World | null>(null);
-  const [revealed, setRevealed] = useState<Set<number>>(() => new Set());
+  const [worldSeed, setWorldSeed] = useState(() => {
+    const seed = globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
+    return { seed, input: String(seed) };
+  });
+  const seed = worldSeed.seed;
+  const seedInput = worldSeed.input;
+  const [safeStart, setSafeStart] = useState<Position | null>(null);
+  const [revealed, setRevealed] = useState<Set<string>>(() => new Set());
+  const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
+  const [sector, setSector] = useState<Position>({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
   const [status, setStatus] = useState("Wähle ein Feld — dein erster Zug ist sicher.");
+  const pendingFocus = useRef<Position | null>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const pointerPositions = useRef(new Map<number, PointerPoint>());
+  const gestureStart = useRef<{
+    pointerId: number;
+    point: PointerPoint;
+    sector: Position;
+  } | null>(null);
+  const pinchStart = useRef<{ distance: number; zoom: number } | null>(null);
+  const longPressStart = useRef<{
+    pointerId: number;
+    point: PointerPoint;
+    key: string;
+  } | null>(null);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressTriggered = useRef(false);
+  const recentLongPress = useRef<{ key: string; timestamp: number } | null>(null);
+  const didDrag = useRef(false);
+  const suppressClick = useRef(false);
+
+  useEffect(() => {
+    const position = pendingFocus.current;
+    if (!position) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          `[data-world-x="${position.x}"][data-world-y="${position.y}"]`,
+        )
+        ?.focus();
+      pendingFocus.current = null;
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [sector]);
+
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setZoom((current) => clampZoom(current - event.deltaY * 0.001));
+    };
+
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", handleWheel);
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    };
+  }, []);
 
   function startNewWorld() {
-    setWorld(null);
+    const nextSeed = globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
+    setWorldSeed({ seed: nextSeed, input: String(nextSeed) });
+    setSafeStart(null);
     setRevealed(new Set());
+    setFlagged(new Set());
+    setSector({ x: 0, y: 0 });
     setStatus("Neue Minenwelt bereit. Dein erster Zug ist sicher.");
   }
 
-  function revealCell(cell: number) {
-    if (revealed.has(cell)) return;
+  function applySeed() {
+    const parsed = parseSeed(seedInput);
+    if (parsed === null) {
+      setStatus("Ungültiger Seed. Verwende eine Zahl von 0 bis 4294967295.");
+      return;
+    }
+    setWorldSeed({ seed: parsed, input: String(parsed) });
+    setSafeStart(null);
+    setRevealed(new Set());
+    setFlagged(new Set());
+    setSector({ x: 0, y: 0 });
+    setStatus("Minenwelt mit eingegebenem Seed bereit.");
+  }
 
-    const activeWorld =
-      world ??
-      createWorld(
-        globalThis.crypto.getRandomValues(new Uint32Array(1))[0],
-        cell,
-      );
+  async function copySeed() {
+    await navigator.clipboard.writeText(String(seed));
+    setStatus("Seed in die Zwischenablage kopiert.");
+  }
 
-    if (!world) setWorld(activeWorld);
+  function revealCell(position: Position) {
+    const key = positionKey(position);
+    if (revealed.has(key) || flagged.has(key)) return;
 
-    const nextRevealed = new Set(revealed).add(cell);
-    setRevealed(nextRevealed);
+    const activeSafeStart = safeStart ?? position;
+    if (!safeStart) setSafeStart(activeSafeStart);
 
-    if (activeWorld.mines[cell]) {
+    setRevealed((current) => new Set(current).add(key));
+
+    if (isMine(seed, position, activeSafeStart)) {
       setStatus("Minentreffer — starte eine neue Minenwelt für einen neuen Versuch.");
       return;
     }
 
     setStatus(
-      world
-        ? `${countNeighborMines(activeWorld.mines, cell)} Nachbarminen aufgedeckt.`
-        : "Erste Zelle sicher aufgedeckt.",
+      !safeStart
+        ? "Erste Zelle sicher aufgedeckt."
+        : `${countNeighborMines(seed, position, activeSafeStart)} Nachbarminen aufgedeckt.`,
     );
+  }
+
+  function toggleFlag(position: Position) {
+    const key = positionKey(position);
+    if (revealed.has(key)) return;
+
+    const wasFlagged = flagged.has(key);
+    setFlagged((current) => {
+      const next = new Set(current);
+      if (wasFlagged) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+    setStatus(
+      wasFlagged
+        ? `Markierung von Zelle ${cellName(position)} entfernt.`
+        : `Zelle ${cellName(position)} markiert.`,
+    );
+  }
+
+  function handleCellPointerDown(
+    position: Position,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) {
+    if (event.pointerType !== "touch" || event.button !== 0) return;
+
+    if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    longPressStart.current = {
+      pointerId: event.pointerId,
+      point: { x: event.clientX, y: event.clientY },
+      key: positionKey(position),
+    };
+    longPressTriggered.current = false;
+    longPressTimer.current = window.setTimeout(() => {
+      recentLongPress.current = {
+        key: positionKey(position),
+        timestamp: Date.now(),
+      };
+      toggleFlag(position);
+      longPressTriggered.current = true;
+      longPressTimer.current = null;
+    }, 500);
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button === 2) return;
+
+    if (event.nativeEvent.isTrusted) {
+      const target =
+        event.target instanceof HTMLElement ? event.target : event.currentTarget;
+      target.setPointerCapture(event.pointerId);
+    }
+
+    const point = { x: event.clientX, y: event.clientY };
+    pointerPositions.current.set(event.pointerId, point);
+
+    if (pointerPositions.current.size === 1) {
+      gestureStart.current = { pointerId: event.pointerId, point, sector };
+      pinchStart.current = null;
+      didDrag.current = false;
+    } else if (pointerPositions.current.size === 2) {
+      gestureStart.current = null;
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+      longPressStart.current = null;
+      const [first, second] = [...pointerPositions.current.values()];
+      const distance = pointDistance(first, second);
+      pinchStart.current = distance > 0 ? { distance, zoom } : null;
+      didDrag.current = true;
+    }
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!pointerPositions.current.has(event.pointerId)) return;
+
+    const point = { x: event.clientX, y: event.clientY };
+    pointerPositions.current.set(event.pointerId, point);
+
+    if (
+      longPressStart.current?.pointerId === event.pointerId &&
+      pointDistance(point, longPressStart.current.point) > 10
+    ) {
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+      longPressStart.current = null;
+    }
+
+    if (pointerPositions.current.size >= 2 && pinchStart.current) {
+      const [first, second] = [...pointerPositions.current.values()];
+      setZoom(
+        clampZoom(
+          pinchStart.current.zoom *
+            (pointDistance(first, second) / pinchStart.current.distance),
+        ),
+      );
+      didDrag.current = true;
+      return;
+    }
+
+    const start = gestureStart.current;
+    if (
+      start?.pointerId === event.pointerId &&
+      pointDistance(point, start.point) > 10
+    ) {
+      didDrag.current = true;
+    }
+  }
+
+  function finishPointer(
+    event: ReactPointerEvent<HTMLDivElement>,
+    allowPan: boolean,
+  ) {
+    const wasPinching = pinchStart.current !== null;
+    const start = gestureStart.current;
+    if (allowPan && !wasPinching && start?.pointerId === event.pointerId) {
+      const bounds = viewport.current?.getBoundingClientRect();
+      if (bounds) {
+        const deltaX = event.clientX - start.point.x;
+        const deltaY = event.clientY - start.point.y;
+        const threshold = Math.max(40, bounds.width * 0.2);
+        const xOffset =
+          Math.trunc(Math.abs(deltaX) / threshold) * (deltaX < 0 ? 1 : -1);
+        const yOffset =
+          Math.trunc(Math.abs(deltaY) / threshold) * (deltaY < 0 ? 1 : -1);
+        if (xOffset !== 0 || yOffset !== 0) {
+          setSector({
+            x: start.sector.x + xOffset,
+            y: start.sector.y + yOffset,
+          });
+        }
+      }
+    }
+
+    if (longPressStart.current?.pointerId === event.pointerId) {
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+      if (longPressTriggered.current) {
+        suppressClick.current = true;
+        window.setTimeout(() => {
+          suppressClick.current = false;
+        }, 0);
+      }
+      longPressStart.current = null;
+      longPressTriggered.current = false;
+    }
+
+    if (didDrag.current || wasPinching) {
+      suppressClick.current = true;
+      window.setTimeout(() => {
+        suppressClick.current = false;
+      }, 0);
+    }
+
+    pointerPositions.current.delete(event.pointerId);
+    if (pointerPositions.current.size < 2) pinchStart.current = null;
+    if (pointerPositions.current.size === 0) {
+      gestureStart.current = null;
+      didDrag.current = false;
+    }
+  }
+
+  function cellName(position: Position) {
+    const column = ((position.x % SECTOR_SIZE) + SECTOR_SIZE) % SECTOR_SIZE;
+    const row = ((position.y % SECTOR_SIZE) + SECTOR_SIZE) % SECTOR_SIZE;
+    return `${COLUMNS[column]}${row + 1}`;
+  }
+
+  function moveSector(xOffset: number, yOffset: number) {
+    setSector((current) => ({
+      x: current.x + xOffset,
+      y: current.y + yOffset,
+    }));
+  }
+
+  function navigateCell(position: Position, xOffset: number, yOffset: number) {
+    const nextPosition = {
+      x: position.x + xOffset,
+      y: position.y + yOffset,
+    };
+    const nextSector = {
+      x: Math.floor(nextPosition.x / SECTOR_SIZE),
+      y: Math.floor(nextPosition.y / SECTOR_SIZE),
+    };
+    const nextCell = document.querySelector<HTMLButtonElement>(
+      `[data-world-x="${nextPosition.x}"][data-world-y="${nextPosition.y}"]`,
+    );
+
+    if (nextCell) {
+      nextCell.focus();
+      return;
+    }
+
+    pendingFocus.current = nextPosition;
+    setSector(nextSector);
   }
 
   return (
@@ -146,69 +384,219 @@ export function GameBoard() {
           Dein erster Zug kann keine Mine treffen.
         </p>
 
-        <div className="mt-8 flex w-full items-center justify-between gap-4 rounded-2xl border border-white/10 bg-card/90 px-4 py-3 text-left sm:px-5">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Minenwelt
-            </p>
-            <p className="mt-1 text-sm font-semibold text-slate-200">
-              10 × 10 Zellen
-              <span className="mx-2 text-slate-600">·</span>
-              15 Minen
-            </p>
+        <div className="mt-8 w-full rounded-2xl border border-white/10 bg-card/90 px-4 py-3 text-left sm:px-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                Sektor
+              </p>
+              <p className="mt-1 text-sm font-semibold text-slate-200">
+                <span aria-label="Sektorposition">
+                  {sector.x}, {sector.y}
+                </span>
+                <span className="mx-2 text-slate-600">·</span>
+                10 × 10 Zellen
+              </p>
+            </div>
+            <Button
+              aria-label="Neue Minenwelt"
+              className="shrink-0"
+              onClick={startNewWorld}
+              size="icon"
+              variant="secondary"
+            >
+              <RotateCcw aria-hidden="true" size={18} />
+            </Button>
           </div>
-          <Button
-            aria-label="Neue Minenwelt"
-            className="shrink-0"
-            onClick={startNewWorld}
-            size="icon"
-            variant="secondary"
-          >
-            <RotateCcw aria-hidden="true" size={18} />
-          </Button>
+
+          <div className="mt-3 flex items-center gap-2">
+            <label className="min-w-0 flex-1" htmlFor="seed">
+              <span className="sr-only">Seed</span>
+              <input
+                id="seed"
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-slate-200 outline-none focus:border-emerald-300"
+                inputMode="numeric"
+                onChange={(event) =>
+                  setWorldSeed((current) => ({
+                    ...current,
+                    input: event.target.value,
+                  }))
+                }
+                value={seedInput}
+              />
+            </label>
+            <Button
+              aria-label="Seed übernehmen"
+              onClick={applySeed}
+              size="sm"
+              variant="secondary"
+            >
+              Laden
+            </Button>
+            <Button
+              aria-label="Seed kopieren"
+              onClick={copySeed}
+              size="icon"
+              variant="secondary"
+            >
+              <Copy aria-hidden="true" size={16} />
+            </Button>
+          </div>
         </div>
 
-        <div
-          aria-label="Minenwelt"
-          className="mt-4 grid w-full grid-cols-10 gap-1 rounded-2xl border border-white/10 bg-slate-950/60 p-2.5 shadow-2xl shadow-black/30 sm:gap-1.5 sm:p-4"
-          role="group"
-        >
-          {Array.from({ length: CELL_COUNT }, (_, index) => {
-            const isRevealed = revealed.has(index);
-            const isMine = isRevealed && world?.mines[index];
-            const neighborCount =
-              isRevealed && world && !isMine
-                ? countNeighborMines(world.mines, index)
-                : null;
+        <div className="mt-3 grid grid-cols-[40px_40px_40px] grid-rows-[40px_40px_40px] gap-1" aria-label="Sektor-Navigation">
+          <span />
+          <Button aria-label="Sektor nach Norden" onClick={() => moveSector(0, -1)} size="icon" variant="secondary">
+            <ChevronUp aria-hidden="true" size={17} />
+          </Button>
+          <span />
+          <Button aria-label="Sektor nach Westen" onClick={() => moveSector(-1, 0)} size="icon" variant="secondary">
+            <ChevronLeft aria-hidden="true" size={17} />
+          </Button>
+          <span className="flex items-center justify-center text-xs text-slate-500">Sektor</span>
+          <Button aria-label="Sektor nach Osten" onClick={() => moveSector(1, 0)} size="icon" variant="secondary">
+            <ChevronRight aria-hidden="true" size={17} />
+          </Button>
+          <span />
+          <Button aria-label="Sektor nach Süden" onClick={() => moveSector(0, 1)} size="icon" variant="secondary">
+            <ChevronDown aria-hidden="true" size={17} />
+          </Button>
+          <span />
+        </div>
 
-            return (
-              <button
-                key={index}
-                aria-label={
-                  isRevealed
-                    ? `Zelle ${cellName(index)}, ${isMine ? "Mine" : `${neighborCount} Nachbarminen`}`
-                    : `Zelle ${cellName(index)}, verdeckt`
-                }
-                aria-pressed={isRevealed}
-                className={`flex aspect-square min-w-0 items-center justify-center rounded-md text-xs font-bold transition duration-150 sm:rounded-lg sm:text-sm ${
-                  isRevealed
-                    ? isMine
-                      ? "bg-rose-500/20 text-rose-300"
-                      : "bg-slate-800 text-emerald-200"
-                    : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
-                }`}
-                disabled={isRevealed}
-                onClick={() => revealCell(index)}
-                type="button"
-              >
-                {isRevealed
-                  ? isMine
-                    ? "✹"
-                    : neighborCount || ""
-                  : ""}
-              </button>
-            );
-          })}
+        <p className="mt-3 text-xs text-slate-500">
+          Zoom: <span aria-label="Zoomstufe">{Math.round(zoom * 100)} %</span>
+        </p>
+
+        <div className="mt-4 w-full overflow-hidden rounded-2xl">
+          <div
+            aria-label="Minenwelt"
+              className="grid w-full grid-cols-10 gap-1 rounded-2xl border border-white/10 bg-slate-950/60 p-2.5 shadow-2xl shadow-black/30 touch-none select-none cursor-grab sm:gap-1.5 sm:p-4"
+            onClickCapture={(event) => {
+              if (!didDrag.current && !suppressClick.current) return;
+              event.preventDefault();
+              event.stopPropagation();
+              didDrag.current = false;
+              suppressClick.current = false;
+            }}
+            onPointerCancel={(event) => finishPointer(event, false)}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={(event) => finishPointer(event, true)}
+            ref={viewport}
+            role="group"
+            style={{
+              transform: `scale(${zoom})`,
+              transformOrigin: "center center",
+            }}
+          >
+            {Array.from({ length: CELL_COUNT }, (_, index) => {
+              const localX = index % SECTOR_SIZE;
+              const localY = Math.floor(index / SECTOR_SIZE);
+              const position = {
+                x: sector.x * SECTOR_SIZE + localX,
+                y: sector.y * SECTOR_SIZE + localY,
+              };
+              const key = positionKey(position);
+              const isRevealed = revealed.has(key);
+              const isFlagged = flagged.has(key);
+              const mine = isRevealed && isMine(seed, position, safeStart);
+              const neighborCount =
+                isRevealed && !mine
+                  ? countNeighborMines(seed, position, safeStart)
+                  : null;
+
+              return (
+                <button
+                  key={index}
+                  data-world-x={position.x}
+                  data-world-y={position.y}
+                  aria-label={
+                    isRevealed
+                      ? `Zelle ${cellName(position)}, ${mine ? "Mine" : `${neighborCount} Nachbarminen`}`
+                      : `Zelle ${cellName(position)}, ${isFlagged ? "markiert, " : ""}verdeckt`
+                  }
+                  aria-pressed={isRevealed || isFlagged}
+                  className={`flex aspect-square min-w-0 items-center justify-center rounded-md text-xs font-bold transition duration-150 sm:rounded-lg sm:text-sm ${
+                    isRevealed
+                      ? mine
+                        ? "bg-rose-500/20 text-rose-300"
+                        : "bg-slate-800 text-emerald-200"
+                      : isFlagged
+                        ? "border border-amber-300/50 bg-amber-300/10 text-amber-200"
+                        : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                  }`}
+                  onClick={() => revealCell(position)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    const touchContextMenu =
+                      "pointerType" in event.nativeEvent &&
+                      event.nativeEvent.pointerType === "touch";
+                    const pendingTouch =
+                      longPressStart.current?.key === key &&
+                      longPressTimer.current !== null;
+                    if (touchContextMenu || pendingTouch) {
+                      if (pendingTouch) {
+                        if (longPressTimer.current) {
+                          window.clearTimeout(longPressTimer.current);
+                        }
+                        longPressTimer.current = null;
+                        longPressTriggered.current = true;
+                        recentLongPress.current = {
+                          key,
+                          timestamp: Date.now(),
+                        };
+                        toggleFlag(position);
+                      } else if (recentLongPress.current?.key === key) {
+                        recentLongPress.current = null;
+                      }
+                      return;
+                    }
+
+                    const recent = recentLongPress.current;
+                    if (
+                      recent?.key === key &&
+                      Date.now() - recent.timestamp < 1000
+                    ) {
+                      recentLongPress.current = null;
+                      return;
+                    }
+                    toggleFlag(position);
+                  }}
+                  onPointerDown={(event) => handleCellPointerDown(position, event)}
+                  onKeyDown={(event) => {
+                    const movement: Record<string, Position> = {
+                      ArrowDown: { x: 0, y: 1 },
+                      ArrowLeft: { x: -1, y: 0 },
+                      ArrowRight: { x: 1, y: 0 },
+                      ArrowUp: { x: 0, y: -1 },
+                    };
+                    const offset = movement[event.key];
+
+                    if (offset) {
+                      event.preventDefault();
+                      navigateCell(position, offset.x, offset.y);
+                    } else if (
+                      event.key.toLowerCase() === "f" &&
+                      !event.repeat
+                    ) {
+                      event.preventDefault();
+                      toggleFlag(position);
+                    }
+                  }}
+                  type="button"
+                >
+                  {isRevealed
+                    ? mine
+                      ? "✹"
+                      : neighborCount || ""
+                    : isFlagged
+                      ? "⚑"
+                      : ""}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <p
