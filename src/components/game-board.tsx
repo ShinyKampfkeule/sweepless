@@ -31,6 +31,7 @@ const CELL_COUNT = SECTOR_SIZE * SECTOR_SIZE;
 const COLUMNS = "ABCDEFGHIJ";
 const MIN_ZOOM = 0.7;
 const MAX_ZOOM = 1.5;
+const CASCADE_BATCH_SIZE = 40;
 
 type PointerPoint = { x: number; y: number };
 
@@ -52,6 +53,9 @@ export function GameBoard() {
   const [safeStart, setSafeStart] = useState<Position | null>(null);
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set());
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
+  const [cascadeQueue, setCascadeQueue] = useState<Position[]>([]);
+  const cascadeQueueRef = useRef<Position[]>([]);
+  const cascadeSeenRef = useRef<Set<string>>(new Set());
   const [sector, setSector] = useState<Position>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [status, setStatus] = useState("Wähle ein Feld — dein erster Zug ist sicher.");
@@ -113,6 +117,9 @@ export function GameBoard() {
     setSafeStart(null);
     setRevealed(new Set());
     setFlagged(new Set());
+    cascadeQueueRef.current = [];
+    cascadeSeenRef.current = new Set();
+    setCascadeQueue([]);
     setSector({ x: 0, y: 0 });
     setStatus("Neue Minenwelt bereit. Dein erster Zug ist sicher.");
   }
@@ -127,6 +134,9 @@ export function GameBoard() {
     setSafeStart(null);
     setRevealed(new Set());
     setFlagged(new Set());
+    cascadeQueueRef.current = [];
+    cascadeSeenRef.current = new Set();
+    setCascadeQueue([]);
     setSector({ x: 0, y: 0 });
     setStatus("Minenwelt mit eingegebenem Seed bereit.");
   }
@@ -136,6 +146,65 @@ export function GameBoard() {
     setStatus("Seed in die Zwischenablage kopiert.");
   }
 
+  function startCascade(position: Position, activeSafeStart: Position) {
+    cascadeSeenRef.current = new Set([positionKey(position)]);
+    const queue = [position];
+    cascadeQueueRef.current = queue;
+    processCascadeBatch(activeSafeStart);
+  }
+
+  function processCascadeBatch(activeSafeStart: Position) {
+    const queue = cascadeQueueRef.current;
+    const nextRevealed = new Set(revealed);
+    let processed = 0;
+
+    while (queue.length > 0 && processed < CASCADE_BATCH_SIZE) {
+      const position = queue.shift()!;
+      const key = positionKey(position);
+      if (
+        nextRevealed.has(key) ||
+        flagged.has(key) ||
+        isMine(seed, position, activeSafeStart)
+      ) {
+        continue;
+      }
+
+      nextRevealed.add(key);
+      processed += 1;
+
+      if (countNeighborMines(seed, position, activeSafeStart) !== 0) continue;
+
+      for (let yOffset = -1; yOffset <= 1; yOffset += 1) {
+        for (let xOffset = -1; xOffset <= 1; xOffset += 1) {
+          if (xOffset === 0 && yOffset === 0) continue;
+          const neighbor = {
+            x: position.x + xOffset,
+            y: position.y + yOffset,
+          };
+          const neighborKey = positionKey(neighbor);
+          if (
+            cascadeSeenRef.current.has(neighborKey) ||
+            flagged.has(neighborKey) ||
+            isMine(seed, neighbor, activeSafeStart)
+          ) {
+            continue;
+          }
+          cascadeSeenRef.current.add(neighborKey);
+          queue.push(neighbor);
+        }
+      }
+    }
+
+    cascadeQueueRef.current = queue;
+    setRevealed(nextRevealed);
+    setCascadeQueue(queue.length > 0 ? [...queue] : []);
+    setStatus(
+      queue.length > 0
+        ? `Kaskade in Batches aufgedeckt — ${queue.length} Zellen warten.`
+        : "Kaskade vollständig aufgedeckt.",
+    );
+  }
+
   function revealCell(position: Position) {
     const key = positionKey(position);
     if (revealed.has(key) || flagged.has(key)) return;
@@ -143,18 +212,56 @@ export function GameBoard() {
     const activeSafeStart = safeStart ?? position;
     if (!safeStart) setSafeStart(activeSafeStart);
 
-    setRevealed((current) => new Set(current).add(key));
-
     if (isMine(seed, position, activeSafeStart)) {
+      setRevealed((current) => new Set(current).add(key));
+      cascadeQueueRef.current = [];
+      cascadeSeenRef.current = new Set();
+      setCascadeQueue([]);
       setStatus("Minentreffer — starte eine neue Minenwelt für einen neuen Versuch.");
       return;
     }
 
-    setStatus(
-      !safeStart
-        ? "Erste Zelle sicher aufgedeckt."
-        : `${countNeighborMines(seed, position, activeSafeStart)} Nachbarminen aufgedeckt.`,
-    );
+    const neighborCount = countNeighborMines(seed, position, activeSafeStart);
+    setRevealed((current) => new Set(current).add(key));
+
+    if (neighborCount === 0) {
+      if (cascadeQueueRef.current.length === 0) {
+        startCascade(position, activeSafeStart);
+        setStatus(
+          !safeStart
+            ? "Erste Zelle sicher aufgedeckt."
+            : "Kaskade gestartet.",
+        );
+      } else {
+        for (let yOffset = -1; yOffset <= 1; yOffset += 1) {
+          for (let xOffset = -1; xOffset <= 1; xOffset += 1) {
+            if (xOffset === 0 && yOffset === 0) continue;
+            const neighbor = {
+              x: position.x + xOffset,
+              y: position.y + yOffset,
+            };
+            const neighborKey = positionKey(neighbor);
+            if (
+              cascadeSeenRef.current.has(neighborKey) ||
+              flagged.has(neighborKey) ||
+              isMine(seed, neighbor, activeSafeStart)
+            ) {
+              continue;
+            }
+            cascadeSeenRef.current.add(neighborKey);
+            cascadeQueueRef.current.push(neighbor);
+          }
+        }
+        setCascadeQueue([...cascadeQueueRef.current]);
+        setStatus("Zelle aufgedeckt — bestehende Kaskade wartet auf Fortsetzung.");
+      }
+    } else {
+      setStatus(
+        !safeStart
+          ? "Erste Zelle sicher aufgedeckt."
+          : `${neighborCount} Nachbarminen aufgedeckt.`,
+      );
+    }
   }
 
   function toggleFlag(position: Position) {
@@ -467,6 +574,20 @@ export function GameBoard() {
         <p className="mt-3 text-xs text-slate-500">
           Zoom: <span aria-label="Zoomstufe">{Math.round(zoom * 100)} %</span>
         </p>
+
+        {cascadeQueue.length > 0 && (
+          <Button
+            aria-label="Kaskade fortsetzen"
+            className="mt-3"
+            onClick={() => {
+              if (safeStart) processCascadeBatch(safeStart);
+            }}
+            size="sm"
+            variant="secondary"
+          >
+            Kaskade fortsetzen
+          </Button>
+        )}
 
         <div className="mt-4 w-full overflow-hidden rounded-2xl">
           <div

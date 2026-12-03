@@ -24,6 +24,48 @@ test("the first revealed cell in a new world is safe", async ({ page }) => {
   await expect(page.getByText("Minentreffer")).toHaveCount(0);
 });
 
+test("an empty cell starts a batched cross-sector cascade", async ({ page }) => {
+  await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("4");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  await page.getByRole("button", { name: /^Zelle A1,/ }).click();
+
+  await expect(
+    page.getByRole("button", { name: "Kaskade fortsetzen" }),
+  ).toBeVisible();
+  const revealedBeforeContinuation = await page
+    .locator('[aria-pressed="true"]')
+    .count();
+  expect(revealedBeforeContinuation).toBeGreaterThan(0);
+  expect(revealedBeforeContinuation).toBeLessThan(100);
+
+  await page.getByRole("button", { name: "Kaskade fortsetzen" }).click();
+
+  const revealedAfterContinuation = await page
+    .locator('[aria-pressed="true"]')
+    .count();
+  expect(revealedAfterContinuation).toBeGreaterThan(revealedBeforeContinuation);
+
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const continueButton = page.getByRole("button", {
+      name: "Kaskade fortsetzen",
+    });
+    if (!(await continueButton.isVisible())) break;
+    await continueButton.click();
+  }
+
+  await page.getByRole("button", { name: "Sektor nach Osten" }).click();
+  await expect(
+    page.getByRole("button", { name: /^Zelle A1,/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Minentreffer")).toHaveCount(0);
+  await expect(
+    page.locator('[aria-label*="Mine"][aria-pressed="true"]'),
+  ).toHaveCount(0);
+});
+
 test("a loaded seed is repeatable across a sector boundary", async ({ page }) => {
   await page.goto("/");
 
@@ -70,6 +112,10 @@ test("a cell can be marked with the right mouse button", async ({ page }) => {
 
 test("keyboard users can reveal, navigate, and mark cells", async ({ page }) => {
   await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("2");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
 
   const firstCell = page.getByRole("button", { name: /^Zelle A1,/ });
   await firstCell.focus();
@@ -215,6 +261,10 @@ test("a touch tap reveals a cell", async ({ page }) => {
     "Touch tap is covered by the mobile browser project.",
   );
   await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("2");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
 
   const firstCell = page.getByRole("button", { name: /^Zelle A1,/ });
   await firstCell.tap();
