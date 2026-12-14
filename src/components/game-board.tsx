@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -32,8 +33,77 @@ const COLUMNS = "ABCDEFGHIJ";
 const MIN_ZOOM = 0.7;
 const MAX_ZOOM = 1.5;
 const CASCADE_BATCH_SIZE = 40;
+const SECTOR_NEIGHBOR_OFFSETS = [-1, 0, 1].flatMap((yOffset) =>
+  [-1, 0, 1]
+    .filter((xOffset) => xOffset !== 0 || yOffset !== 0)
+    .map((xOffset) => ({ x: xOffset, y: yOffset })),
+);
 
 type PointerPoint = { x: number; y: number };
+
+function sectorOfCell(position: Position): Position {
+  return {
+    x: Math.floor(position.x / SECTOR_SIZE),
+    y: Math.floor(position.y / SECTOR_SIZE),
+  };
+}
+
+function isSectorSolved(
+  sector: Position,
+  seed: number,
+  safeStart: Position,
+  revealed: Set<string>,
+): boolean {
+  for (let localY = 0; localY < SECTOR_SIZE; localY += 1) {
+    for (let localX = 0; localX < SECTOR_SIZE; localX += 1) {
+      const position = {
+        x: sector.x * SECTOR_SIZE + localX,
+        y: sector.y * SECTOR_SIZE + localY,
+      };
+      if (!isMine(seed, position, safeStart) && !revealed.has(positionKey(position))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function getSolvedSectors(
+  seed: number,
+  safeStart: Position | null,
+  revealed: Set<string>,
+): Set<string> {
+  if (!safeStart) return new Set();
+
+  const candidates = new Map<string, Position>();
+  for (const key of revealed) {
+    const [x, y] = key.split(",").map(Number);
+    const position = sectorOfCell({ x, y });
+    candidates.set(positionKey(position), position);
+  }
+
+  return new Set(
+    [...candidates]
+      .filter(([, position]) =>
+        isSectorSolved(position, seed, safeStart, revealed),
+      )
+      .map(([key]) => key),
+  );
+}
+
+function countSolvedNeighbors(
+  sector: Position,
+  solvedSectors: Set<string>,
+): number {
+  return SECTOR_NEIGHBOR_OFFSETS.filter((offset) =>
+    solvedSectors.has(
+      positionKey({
+        x: sector.x + offset.x,
+        y: sector.y + offset.y,
+      }),
+    ),
+  ).length;
+}
 
 function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
@@ -53,6 +123,13 @@ export function GameBoard() {
   const [safeStart, setSafeStart] = useState<Position | null>(null);
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set());
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
+  const [lockedSectors, setLockedSectors] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [unlockedSectors, setUnlockedSectors] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [mineHits, setMineHits] = useState(0);
   const [cascadeQueue, setCascadeQueue] = useState<Position[]>([]);
   const cascadeQueueRef = useRef<Position[]>([]);
   const cascadeSeenRef = useRef<Set<string>>(new Set());
@@ -78,6 +155,59 @@ export function GameBoard() {
   const recentLongPress = useRef<{ key: string; timestamp: number } | null>(null);
   const didDrag = useRef(false);
   const suppressClick = useRef(false);
+
+  const solvedSectors = useMemo(
+    () => getSolvedSectors(seed, safeStart, revealed),
+    [revealed, safeStart, seed],
+  );
+
+  const lockedSectorProgress = useMemo(() => {
+    const progress = new Map<string, number>();
+    for (const key of lockedSectors) {
+      const [x, y] = key.split(",").map(Number);
+      progress.set(key, countSolvedNeighbors({ x, y }, solvedSectors));
+    }
+    return progress;
+  }, [lockedSectors, solvedSectors]);
+
+  function isSectorLocked(position: Position) {
+    const key = positionKey(position);
+    return (
+      lockedSectors.has(key) && (lockedSectorProgress.get(key) ?? 0) < 6
+    );
+  }
+
+  function reconcileLockedSectors(
+    nextRevealed: Set<string>,
+    activeSafeStart: Position,
+    currentLocks: Set<string> = lockedSectors,
+  ) {
+    if (currentLocks.size === 0) return false;
+
+    const nextSolvedSectors = getSolvedSectors(
+      seed,
+      activeSafeStart,
+      nextRevealed,
+    );
+    const nextLocks = new Set(currentLocks);
+    const unlocked: string[] = [];
+
+    for (const key of nextLocks) {
+      const [x, y] = key.split(",").map(Number);
+      if (countSolvedNeighbors({ x, y }, nextSolvedSectors) >= 6) {
+        nextLocks.delete(key);
+        unlocked.push(key);
+      }
+    }
+
+    if (currentLocks !== lockedSectors || unlocked.length > 0) {
+      setLockedSectors(nextLocks);
+    }
+    if (unlocked.length > 0) {
+      setUnlockedSectors((current) => new Set([...current, ...unlocked]));
+    }
+    return unlocked.length > 0;
+  }
 
   useEffect(() => {
     const position = pendingFocus.current;
@@ -117,6 +247,9 @@ export function GameBoard() {
     setSafeStart(null);
     setRevealed(new Set());
     setFlagged(new Set());
+    setLockedSectors(new Set());
+    setUnlockedSectors(new Set());
+    setMineHits(0);
     cascadeQueueRef.current = [];
     cascadeSeenRef.current = new Set();
     setCascadeQueue([]);
@@ -134,6 +267,9 @@ export function GameBoard() {
     setSafeStart(null);
     setRevealed(new Set());
     setFlagged(new Set());
+    setLockedSectors(new Set());
+    setUnlockedSectors(new Set());
+    setMineHits(0);
     cascadeQueueRef.current = [];
     cascadeSeenRef.current = new Set();
     setCascadeQueue([]);
@@ -150,7 +286,7 @@ export function GameBoard() {
     cascadeSeenRef.current = new Set([positionKey(position)]);
     const queue = [position];
     cascadeQueueRef.current = queue;
-    processCascadeBatch(activeSafeStart);
+    return processCascadeBatch(activeSafeStart);
   }
 
   function processCascadeBatch(activeSafeStart: Position) {
@@ -164,6 +300,7 @@ export function GameBoard() {
       if (
         nextRevealed.has(key) ||
         flagged.has(key) ||
+        isSectorLocked(sectorOfCell(position)) ||
         isMine(seed, position, activeSafeStart)
       ) {
         continue;
@@ -185,6 +322,7 @@ export function GameBoard() {
           if (
             cascadeSeenRef.current.has(neighborKey) ||
             flagged.has(neighborKey) ||
+            isSectorLocked(sectorOfCell(neighbor)) ||
             isMine(seed, neighbor, activeSafeStart)
           ) {
             continue;
@@ -198,40 +336,67 @@ export function GameBoard() {
     cascadeQueueRef.current = queue;
     setRevealed(nextRevealed);
     setCascadeQueue(queue.length > 0 ? [...queue] : []);
+    const didUnlock = reconcileLockedSectors(nextRevealed, activeSafeStart);
     setStatus(
-      queue.length > 0
-        ? `Kaskade in Batches aufgedeckt — ${queue.length} Zellen warten.`
-        : "Kaskade vollständig aufgedeckt.",
+      didUnlock
+        ? "Sektor automatisch freigeschaltet: 6/6"
+        : queue.length > 0
+          ? `Kaskade in Batches aufgedeckt — ${queue.length} Zellen warten.`
+          : "Kaskade vollständig aufgedeckt.",
     );
+    return didUnlock;
   }
 
   function revealCell(position: Position) {
     const key = positionKey(position);
+    const cellSector = sectorOfCell(position);
+    if (isSectorLocked(cellSector)) return;
     if (revealed.has(key) || flagged.has(key)) return;
 
     const activeSafeStart = safeStart ?? position;
     if (!safeStart) setSafeStart(activeSafeStart);
 
     if (isMine(seed, position, activeSafeStart)) {
-      setRevealed((current) => new Set(current).add(key));
+      const nextRevealed = new Set(revealed).add(key);
+      const cellSectorKey = positionKey(cellSector);
+      const nextLocks = new Set(lockedSectors).add(cellSectorKey);
+      setRevealed(nextRevealed);
+      setUnlockedSectors((current) => {
+        const next = new Set(current);
+        next.delete(cellSectorKey);
+        return next;
+      });
+      setMineHits((current) => current + 1);
       cascadeQueueRef.current = [];
       cascadeSeenRef.current = new Set();
       setCascadeQueue([]);
-      setStatus("Minentreffer — starte eine neue Minenwelt für einen neuen Versuch.");
+      const didUnlock = reconcileLockedSectors(
+        nextRevealed,
+        activeSafeStart,
+        nextLocks,
+      );
+      setStatus(
+        didUnlock
+          ? "Sektor automatisch freigeschaltet: 6/6"
+          : `Minentreffer — Sektor ${cellSector.x}, ${cellSector.y} gesperrt.`,
+      );
       return;
     }
 
     const neighborCount = countNeighborMines(seed, position, activeSafeStart);
-    setRevealed((current) => new Set(current).add(key));
+    const nextRevealed = new Set(revealed).add(key);
+    setRevealed(nextRevealed);
 
     if (neighborCount === 0) {
       if (cascadeQueueRef.current.length === 0) {
-        startCascade(position, activeSafeStart);
-        setStatus(
-          !safeStart
-            ? "Erste Zelle sicher aufgedeckt."
-            : "Kaskade gestartet.",
-        );
+        const didUnlock = startCascade(position, activeSafeStart);
+        if (!didUnlock) {
+          setStatus(
+            !safeStart
+              ? "Erste Zelle sicher aufgedeckt."
+              : "Kaskade gestartet.",
+          );
+        }
       } else {
         for (let yOffset = -1; yOffset <= 1; yOffset += 1) {
           for (let xOffset = -1; xOffset <= 1; xOffset += 1) {
@@ -244,6 +409,7 @@ export function GameBoard() {
             if (
               cascadeSeenRef.current.has(neighborKey) ||
               flagged.has(neighborKey) ||
+              isSectorLocked(sectorOfCell(neighbor)) ||
               isMine(seed, neighbor, activeSafeStart)
             ) {
               continue;
@@ -253,19 +419,35 @@ export function GameBoard() {
           }
         }
         setCascadeQueue([...cascadeQueueRef.current]);
-        setStatus("Zelle aufgedeckt — bestehende Kaskade wartet auf Fortsetzung.");
+        const didUnlock = reconcileLockedSectors(
+          nextRevealed,
+          activeSafeStart,
+        );
+        setStatus(
+          didUnlock
+            ? "Sektor automatisch freigeschaltet: 6/6"
+            : "Zelle aufgedeckt — bestehende Kaskade wartet auf Fortsetzung.",
+        );
       }
     } else {
+      const didUnlock = reconcileLockedSectors(
+        nextRevealed,
+        activeSafeStart,
+      );
       setStatus(
-        !safeStart
-          ? "Erste Zelle sicher aufgedeckt."
-          : `${neighborCount} Nachbarminen aufgedeckt.`,
+        didUnlock
+          ? "Sektor automatisch freigeschaltet: 6/6"
+          : !safeStart
+            ? "Erste Zelle sicher aufgedeckt."
+            : `${neighborCount} Nachbarminen aufgedeckt.`,
       );
     }
   }
 
   function toggleFlag(position: Position) {
     const key = positionKey(position);
+    const cellSector = sectorOfCell(position);
+    if (isSectorLocked(cellSector)) return;
     if (revealed.has(key)) return;
 
     const wasFlagged = flagged.has(key);
@@ -461,6 +643,13 @@ export function GameBoard() {
     setSector(nextSector);
   }
 
+  const currentSectorKey = positionKey(sector);
+  const currentSectorLocked = isSectorLocked(sector);
+  const currentSectorUnlocked = unlockedSectors.has(currentSectorKey);
+  const currentSectorProgress = currentSectorUnlocked
+    ? 6
+    : (lockedSectorProgress.get(currentSectorKey) ?? 0);
+
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-6 sm:px-8 sm:py-10">
       <header className="flex items-center justify-between border-b border-white/10 pb-5">
@@ -575,6 +764,80 @@ export function GameBoard() {
           Zoom: <span aria-label="Zoomstufe">{Math.round(zoom * 100)} %</span>
         </p>
 
+        <div
+          aria-label="Erkundungsstatistik"
+          className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-400"
+        >
+          <span>Gelöste Sektoren: {solvedSectors.size}</span>
+          <span>Aufgedeckte Zellen: {revealed.size}</span>
+          <span>Minentreffer: {mineHits}</span>
+        </div>
+
+        {(currentSectorLocked || currentSectorUnlocked) && (
+          <div
+            aria-label="Freischaltfortschritt"
+            className="mt-3 w-full rounded-xl border border-rose-300/20 bg-rose-300/5 p-3 text-left"
+          >
+            <p
+              className={`text-sm font-semibold ${
+                currentSectorLocked ? "text-rose-200" : "text-emerald-200"
+              }`}
+            >
+              {currentSectorLocked
+                ? `Sektor gesperrt: ${currentSectorProgress}/6`
+                : "Sektor automatisch freigeschaltet: 6/6"}
+            </p>
+            <div
+              aria-label="Nachbarsektoren"
+              className="mx-auto mt-2 grid w-fit grid-cols-3 gap-1 text-center text-xs"
+            >
+              {[-1, 0, 1].flatMap((yOffset) =>
+                [-1, 0, 1].map((xOffset) => {
+                  const isCenter = xOffset === 0 && yOffset === 0;
+                  if (isCenter) {
+                    return (
+                      <span
+                        aria-label={
+                          currentSectorLocked
+                            ? "Gesperrter Sektor"
+                            : "Freigeschalteter Sektor"
+                        }
+                        className={`flex size-10 items-center justify-center rounded border ${
+                          currentSectorLocked
+                            ? "border-rose-300/30 text-rose-200"
+                            : "border-emerald-300/40 text-emerald-200"
+                        }`}
+                        key="locked"
+                      >
+                        {currentSectorLocked ? "Gesperrt" : "Frei"}
+                      </span>
+                    );
+                  }
+
+                  const neighbor = {
+                    x: sector.x + xOffset,
+                    y: sector.y + yOffset,
+                  };
+                  const isSolved = solvedSectors.has(positionKey(neighbor));
+                  return (
+                    <span
+                      aria-label={`Nachbarsektor ${neighbor.x}, ${neighbor.y}, ${isSolved ? "gelöst" : "ungelöst"}`}
+                      className={`flex size-10 items-center justify-center rounded border ${
+                        isSolved
+                          ? "border-emerald-300/40 bg-emerald-300/10 text-emerald-200"
+                          : "border-slate-700 text-slate-400"
+                      }`}
+                      key={positionKey(neighbor)}
+                    >
+                      {neighbor.x}, {neighbor.y}
+                    </span>
+                  );
+                }),
+              )}
+            </div>
+          </div>
+        )}
+
         {cascadeQueue.length > 0 && (
           <Button
             aria-label="Kaskade fortsetzen"
@@ -621,6 +884,8 @@ export function GameBoard() {
               const key = positionKey(position);
               const isRevealed = revealed.has(key);
               const isFlagged = flagged.has(key);
+              const cellSector = sectorOfCell(position);
+              const cellSectorLocked = isSectorLocked(cellSector);
               const mine = isRevealed && isMine(seed, position, safeStart);
               const neighborCount =
                 isRevealed && !mine
@@ -638,6 +903,7 @@ export function GameBoard() {
                       : `Zelle ${cellName(position)}, ${isFlagged ? "markiert, " : ""}verdeckt`
                   }
                   aria-pressed={isRevealed || isFlagged}
+                  aria-disabled={cellSectorLocked}
                   className={`flex aspect-square min-w-0 items-center justify-center rounded-md text-xs font-bold transition duration-150 sm:rounded-lg sm:text-sm ${
                     isRevealed
                       ? mine
@@ -645,7 +911,9 @@ export function GameBoard() {
                         : "bg-slate-800 text-emerald-200"
                       : isFlagged
                         ? "border border-amber-300/50 bg-amber-300/10 text-amber-200"
-                        : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                        : cellSectorLocked
+                          ? "cursor-not-allowed border border-slate-700/80 bg-slate-800/80 text-slate-500 opacity-60"
+                          : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                   }`}
                   onClick={() => revealCell(position)}
                   onContextMenu={(event) => {

@@ -1,4 +1,53 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { isMine, positionKey, type Position } from "../src/lib/world";
+
+async function navigateToSector(page: Page, target: Position) {
+  const positionLabel = page.getByLabel("Sektorposition");
+  const [currentX, currentY] = (await positionLabel.innerText())
+    .split(",")
+    .map(Number);
+
+  for (let x = currentX; x !== target.x; x += Math.sign(target.x - x)) {
+    await page
+      .getByRole("button", {
+        name: x < target.x ? "Sektor nach Osten" : "Sektor nach Westen",
+      })
+      .click();
+  }
+  for (let y = currentY; y !== target.y; y += Math.sign(target.y - y)) {
+    await page
+      .getByRole("button", {
+        name: y < target.y ? "Sektor nach Süden" : "Sektor nach Norden",
+      })
+      .click();
+  }
+
+  await expect(positionLabel).toHaveText(`${target.x}, ${target.y}`);
+}
+
+async function revealSafeCells(
+  page: Page,
+  seed: number,
+  sector: Position,
+  safeStart: Position,
+) {
+  for (let localY = 0; localY < 10; localY += 1) {
+    for (let localX = 0; localX < 10; localX += 1) {
+      const position = {
+        x: sector.x * 10 + localX,
+        y: sector.y * 10 + localY,
+      };
+      if (isMine(seed, position, safeStart)) continue;
+
+      const cell = page.locator(
+        `[data-world-x="${position.x}"][data-world-y="${position.y}"]`,
+      );
+      if ((await cell.getAttribute("aria-pressed")) !== "true") {
+        await cell.click();
+      }
+    }
+  }
+}
 
 test("the first revealed cell in a new world is safe", async ({ page }) => {
   await page.goto("/");
@@ -20,8 +69,190 @@ test("the first revealed cell in a new world is safe", async ({ page }) => {
   await firstCell.click();
 
   await expect(firstCell).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("status")).toHaveText("Erste Zelle sicher aufgedeckt.");
-  await expect(page.getByText("Minentreffer")).toHaveCount(0);
+  await expect(page.locator("p[role=status]")).toHaveText(
+    "Erste Zelle sicher aufgedeckt.",
+  );
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Minentreffer: 0",
+  );
+});
+
+test("a mine hit locks only its sector and preserves sector navigation", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("4");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  await expect(seedInput).toHaveValue("4");
+  await page.getByRole("button", { name: "Zelle A1, verdeckt" }).click();
+
+  const safeStart = { x: 0, y: 0 };
+  const mine = Array.from({ length: 100 }, (_, index) => ({
+    x: index % 10,
+    y: Math.floor(index / 10),
+  })).find((position: Position) => isMine(4, position, safeStart));
+  if (!mine) throw new Error("Expected seed 4 to contain a mine in sector 0, 0.");
+
+  const cellName = `${"ABCDEFGHIJ"[mine.x]}${mine.y + 1}`;
+  const mineCell = page.getByRole("button", {
+    name: `Zelle ${cellName}, verdeckt`,
+  });
+  await mineCell.click();
+
+  await expect(page.locator("p[role=status]")).toContainText("Minentreffer");
+  await expect(page.getByText("Sektor gesperrt: 0/6")).toBeVisible();
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Minentreffer: 1",
+  );
+  const lockedBoard = page.getByRole("group", { name: "Minenwelt" });
+  await expect(
+    page.getByLabel("Nachbarsektoren").getByLabel(/^Nachbarsektor/),
+  ).toHaveCount(8);
+  await expect(lockedBoard.getByRole("button").first()).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  const lockedCell = lockedBoard.locator(
+    'button[aria-disabled="true"][aria-label*="verdeckt"]',
+  ).first();
+  const lockedCellName = await lockedCell.getAttribute("aria-label");
+  if (!lockedCellName) throw new Error("Expected a covered cell in the locked sector.");
+  await lockedCell.dispatchEvent("contextmenu");
+  await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
+  await lockedCell.dispatchEvent("click");
+  await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
+  await page.getByRole("button", { name: "Sektor nach Osten" }).click();
+  await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
+  await expect(
+    page.getByRole("group", { name: "Minenwelt" }).getByRole("button").first(),
+  ).not.toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "Sektor nach Westen" }).click();
+  await expect(page.getByLabel("Sektorposition")).toHaveText("0, 0");
+});
+
+test("six solved neighbor sectors unlock the sector", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("4");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  await expect(seedInput).toHaveValue("4");
+  await page.getByRole("button", { name: "Zelle A1, verdeckt" }).click();
+
+  const safeStart = { x: 0, y: 0 };
+  let flaggedPosition: Position | undefined;
+  for (let index = 0; index < 100; index += 1) {
+    const position = { x: index % 10, y: Math.floor(index / 10) };
+    if (isMine(4, position, safeStart)) continue;
+    const cell = page.locator(
+      `[data-world-x="${position.x}"][data-world-y="${position.y}"]`,
+    );
+    if ((await cell.getAttribute("aria-pressed")) !== "true") {
+      flaggedPosition = position;
+      break;
+    }
+  }
+  if (!flaggedPosition) throw new Error("Expected an unrevealed safe cell to mark.");
+  const flagCellName = `${"ABCDEFGHIJ"[flaggedPosition.x]}${flaggedPosition.y + 1}`;
+  const flagCell = page.locator(
+    `[data-world-x="${flaggedPosition.x}"][data-world-y="${flaggedPosition.y}"]`,
+  );
+  await flagCell.click({ button: "right" });
+  await expect(flagCell).toHaveAttribute(
+    "aria-label",
+    `Zelle ${flagCellName}, markiert, verdeckt`,
+  );
+
+  const mine = Array.from({ length: 100 }, (_, index) => ({
+    x: index % 10,
+    y: Math.floor(index / 10),
+  })).find((position: Position) => isMine(4, position, safeStart));
+  if (!mine) throw new Error("Expected seed 4 to contain a mine in sector 0, 0.");
+  await page
+    .getByRole("button", {
+      name: `Zelle ${"ABCDEFGHIJ"[mine.x]}${mine.y + 1}, verdeckt`,
+    })
+    .click();
+
+  const neighbors = [
+    { x: 1, y: 0 },
+    { x: 1, y: -1 },
+    { x: 0, y: -1 },
+    { x: -1, y: -1 },
+    { x: -1, y: 0 },
+    { x: 0, y: 1 },
+  ];
+  for (const neighbor of neighbors.slice(0, 5)) {
+    await navigateToSector(page, neighbor);
+    await revealSafeCells(page, 4, neighbor, safeStart);
+  }
+
+  await navigateToSector(page, { x: 0, y: 0 });
+  await expect(page.getByText("Sektor gesperrt: 5/6")).toBeVisible();
+  await expect(
+    page
+      .getByLabel("Nachbarsektoren")
+      .getByLabel("Nachbarsektor 1, -1, gelöst"),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByLabel("Nachbarsektoren")
+      .getByLabel("Nachbarsektor -1, -1, gelöst"),
+  ).toBeVisible();
+
+  await navigateToSector(page, neighbors[5]);
+  await revealSafeCells(page, 4, neighbors[5], safeStart);
+  await expect(
+    page.getByText("Sektor automatisch freigeschaltet: 6/6"),
+  ).toBeVisible();
+  await navigateToSector(page, { x: 0, y: 0 });
+  await expect(
+    page.getByRole("button", { name: "Zelle A1, 0 Nachbarminen" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.locator(
+      `[data-world-x="${mine.x}"][data-world-y="${mine.y}"]`,
+    ),
+  ).toHaveAttribute(
+    "aria-label",
+    `Zelle ${"ABCDEFGHIJ"[mine.x]}${mine.y + 1}, Mine`,
+  );
+  await expect(
+    page.getByRole("button", {
+      name: `Zelle ${flagCellName}, markiert, verdeckt`,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("group", { name: "Minenwelt" }).getByRole("button").first(),
+  ).not.toHaveAttribute("aria-disabled", "true");
+
+  const nextMine = Array.from({ length: 100 }, (_, index) => ({
+    x: index % 10,
+    y: Math.floor(index / 10),
+  })).find(
+    (position: Position) =>
+      isMine(4, position, safeStart) &&
+      positionKey(position) !== positionKey(mine),
+  );
+  if (!nextMine) throw new Error("Expected a second mine in sector 0, 0.");
+  await page
+    .getByRole("button", {
+      name: `Zelle ${"ABCDEFGHIJ"[nextMine.x]}${nextMine.y + 1}, verdeckt`,
+    })
+    .click();
+  await expect(page.locator("p[role=status]")).toHaveText(
+    "Sektor automatisch freigeschaltet: 6/6",
+  );
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Minentreffer: 2",
+  );
+  const statistics = await page.getByLabel("Erkundungsstatistik").innerText();
+  const solvedSectorCount = statistics.match(/Gelöste Sektoren: (\d+)/);
+  expect(solvedSectorCount).not.toBeNull();
+  expect(Number(solvedSectorCount?.[1])).toBeGreaterThanOrEqual(6);
 });
 
 test("an empty cell starts a batched cross-sector cascade", async ({ page }) => {
@@ -60,7 +291,9 @@ test("an empty cell starts a batched cross-sector cascade", async ({ page }) => 
   await expect(
     page.getByRole("button", { name: /^Zelle A1,/ }),
   ).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("Minentreffer")).toHaveCount(0);
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Minentreffer: 0",
+  );
   await expect(
     page.locator('[aria-label*="Mine"][aria-pressed="true"]'),
   ).toHaveCount(0);
@@ -270,5 +503,7 @@ test("a touch tap reveals a cell", async ({ page }) => {
   await firstCell.tap();
 
   await expect(firstCell).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("status")).toHaveText("Erste Zelle sicher aufgedeckt.");
+  await expect(page.locator("p[role=status]")).toHaveText(
+    "Erste Zelle sicher aufgedeckt.",
+  );
 });

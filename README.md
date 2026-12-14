@@ -1,11 +1,13 @@
 # Sweepless
 
-Eine lokal startbare Minesweeper-Endloswelt mit einem garantiert sicheren ersten Zug.
+Eine lokal startbare Minesweeper-Endloswelt mit einem garantiert sicheren ersten Zug. Minentreffer sperren nur den betroffenen Sektor: Sobald sechs seiner acht Nachbarsektoren gelöst sind, wird er automatisch freigeschaltet.
 
 ## Steuerung
 
 - Zellen per Klick oder Tippen aufdecken; der erste Zug bleibt sicher.
 - Mit Rechtsklick oder langem Drücken eine verdeckte Zelle markieren oder die Markierung entfernen.
+- Ein gelöster Sektor hat alle sicheren Zellen aufgedeckt; Markierungen sind nicht erforderlich. Gesperrte Sektoren bleiben sichtbar und navigierbar, ihre Zellaktionen sind deaktiviert.
+- Die Erkundungsstatistik zählt gelöste Sektoren, aufgedeckte Zellen und Minentreffer. Der Freischaltstatus markiert alle acht Kanten- und Diagonalnachbarn.
 - Mit Mausziehen oder Wischen die Welt verschieben; Mausrad und Pinch-Gesten ändern den Zoom.
 - Mit den Pfeiltasten zwischen Zellen navigieren, auch über Sektorgrenzen. Enter oder Leertaste deckt auf, `F` markiert.
 
