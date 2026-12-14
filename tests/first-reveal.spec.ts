@@ -62,7 +62,8 @@ async function revealSafeCells(
         `[data-world-x="${position.x}"][data-world-y="${position.y}"]`,
       );
       if ((await cell.getAttribute("aria-pressed")) !== "true") {
-        await cell.click();
+        await cell.focus();
+        await page.keyboard.press("Enter");
       }
     }
   }
@@ -98,32 +99,79 @@ test("the first revealed cell in a new world is safe", async ({ page }) => {
   );
 });
 
-test("the desktop camera displays a 3 by 3 view of neighboring sectors", async ({
+test("the camera renders a centered viewport of cells and follows resize and pan", async ({
   page,
 }) => {
-  test.skip(
-    test.info().project.name !== "chromium",
-    "The 3 by 3 desktop view is covered by the desktop browser project.",
-  );
+  await page.setViewportSize({ width: 400, height: 600 });
   await page.goto("/");
 
   const board = page.getByRole("group", { name: "Minenwelt" });
   await expect(board).toBeVisible();
   await expect(page.getByLabel("Sektorposition")).toHaveText("0, 0");
-  await expect(page.getByRole("button", { name: "Sektor nach Westen" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Sektor nach/ })).toHaveCount(0);
+  await expect.poll(() => board.getByRole("button").count())
+    .toBeGreaterThan(100);
 
-  await expect(
-    board.locator('[data-world-x="-10"][data-world-y="-10"]'),
-  ).toHaveCount(1);
-  await expect(
-    board.locator('[data-world-x="10"][data-world-y="10"]'),
-  ).toHaveCount(1);
-  await expect(
-    board.locator('[data-world-x="0"][data-world-y="0"]'),
-  ).toHaveCount(1);
+  const viewportSize = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  const bounds = await board.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(Math.abs(bounds!.width - viewportSize.width)).toBeLessThan(2);
+  expect(Math.abs(bounds!.height - viewportSize.height)).toBeLessThan(2);
+
+  const initialCellCount = await board.getByRole("button").count();
+  expect(initialCellCount).toBeGreaterThan(100);
+  expect(initialCellCount).toBeLessThan(900);
+  await expect.poll(async () => page.evaluate(() => {
+    const board = document.querySelector<HTMLElement>('[aria-label="Minenwelt"]');
+    const first = board?.querySelector<HTMLElement>(
+      '[data-world-x="0"][data-world-y="0"]',
+    )?.getBoundingClientRect();
+    const last = board?.querySelector<HTMLElement>(
+      '[data-world-x="9"][data-world-y="9"]',
+    )?.getBoundingClientRect();
+    if (!board || !first || !last) return Number.POSITIVE_INFINITY;
+    const bounds = board.getBoundingClientRect();
+    return Math.hypot(
+      (first.left + last.right) / 2 - (bounds.left + bounds.right) / 2,
+      (first.top + last.bottom) / 2 - (bounds.top + bounds.bottom) / 2,
+    );
+  })).toBeLessThan(6);
+
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect.poll(() => board.getByRole("button").count())
+    .toBeGreaterThan(initialCellCount);
+
+  const expandedBounds = await board.boundingBox();
+  expect(expandedBounds).not.toBeNull();
+  await board.dispatchEvent("pointerdown", {
+    bubbles: true,
+    button: 0,
+    clientX: expandedBounds!.x + expandedBounds!.width / 2,
+    clientY: expandedBounds!.y + expandedBounds!.height / 2,
+    pointerId: 1,
+  });
+  await board.dispatchEvent("pointermove", {
+    bubbles: true,
+    button: 0,
+    clientX: expandedBounds!.x + expandedBounds!.width * 0.05,
+    clientY: expandedBounds!.y + expandedBounds!.height / 2,
+    pointerId: 1,
+  });
+  await board.dispatchEvent("pointerup", {
+    bubbles: true,
+    button: 0,
+    clientX: expandedBounds!.x + expandedBounds!.width * 0.05,
+    clientY: expandedBounds!.y + expandedBounds!.height / 2,
+    pointerId: 1,
+  });
+  await expect(board.locator('[data-world-x="0"][data-world-y="0"]')).toHaveCount(0);
+  await expect(board.locator('[data-world-x="25"][data-world-y="0"]')).toHaveCount(1);
 });
 
-test("a mine hit locks only its sector and preserves sector navigation", async ({
+test("a mine hit locks only its sector and preserves camera movement", async ({
   page,
 }) => {
   await page.goto("/");
@@ -333,6 +381,7 @@ test("an empty cell starts a batched cross-sector cascade", async ({ page }) => 
   }
 
   await panCamera(page, 1, 0);
+  await panCamera(page, -1, 0);
   await expect(
     page.getByRole("button", { name: /^Zelle A1,/ }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -353,9 +402,13 @@ test("a loaded seed is repeatable across a sector boundary", async ({ page }) =>
 
   await page.getByRole("button", { name: /^Zelle J10,/ }).click();
   await panCamera(page, 1, 0);
-  await page.getByRole("button", { name: /^Zelle A1,/ }).click();
+  const firstCellInNextSector = page.locator(
+    '[data-world-x="10"][data-world-y="0"]',
+  );
+  await firstCellInNextSector.focus();
+  await page.keyboard.press("Enter");
 
-  await expect(page.getByRole("button", { name: /^Zelle A1,/ })).toHaveAttribute(
+  await expect(firstCellInNextSector).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -430,16 +483,24 @@ test("dragging moves the world and the mouse wheel zooms", async ({ page }) => {
   const bounds = await board.boundingBox();
   expect(bounds).not.toBeNull();
 
-  await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + 40);
+  await page.mouse.move(
+    bounds!.x + bounds!.width * 0.9,
+    bounds!.y + bounds!.height * 0.8,
+  );
   await page.mouse.down();
-  await page.mouse.move(bounds!.x + bounds!.width / 2 - 140, bounds!.y + 40, {
-    steps: 5,
-  });
+  await page.mouse.move(
+    bounds!.x + bounds!.width * 0.1,
+    bounds!.y + bounds!.height * 0.8,
+    { steps: 5 },
+  );
   await page.mouse.up();
 
-  await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
+  await expect(page.getByLabel("Sektorposition")).not.toHaveText("0, 0");
   await expect(board.locator('[aria-pressed="true"]')).toHaveCount(0);
-  await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + 40);
+  await page.mouse.move(
+    bounds!.x + bounds!.width / 2,
+    bounds!.y + bounds!.height / 2,
+  );
   await page.mouse.wheel(0, -100);
   await expect(page.getByLabel("Zoomstufe")).not.toHaveText("100 %");
 });
@@ -491,7 +552,7 @@ test("a long touch marks a cell and a pinch zooms the world", async ({ page }) =
   await board.dispatchEvent("pointermove", {
     bubbles: true,
     button: 0,
-    clientX: startX - bounds!.width * 0.25,
+    clientX: startX - bounds!.width * 0.8,
     clientY: startY,
     pointerId: 4,
     pointerType: "touch",
@@ -499,12 +560,12 @@ test("a long touch marks a cell and a pinch zooms the world", async ({ page }) =
   await board.dispatchEvent("pointerup", {
     bubbles: true,
     button: 0,
-    clientX: startX - bounds!.width * 0.25,
+    clientX: startX - bounds!.width * 0.8,
     clientY: startY,
     pointerId: 4,
     pointerType: "touch",
   });
-  await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
+  await expect(page.getByLabel("Sektorposition")).not.toHaveText("0, 0");
 
   await board.dispatchEvent("pointerdown", {
     bubbles: true,
@@ -563,11 +624,13 @@ test("reload restores the saved seed, progress, and sector", async ({ page }) =>
   await panCamera(page, 1, 0);
 
   await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
+  const boardBounds = await page
+    .getByRole("group", { name: "Minenwelt" })
+    .boundingBox();
+  expect(boardBounds).not.toBeNull();
   await page.mouse.move(
-    (await page.getByRole("group", { name: "Minenwelt" }).boundingBox())!.x +
-      100,
-    (await page.getByRole("group", { name: "Minenwelt" }).boundingBox())!.y +
-      40,
+    boardBounds!.x + boardBounds!.width / 2,
+    boardBounds!.y + boardBounds!.height / 2,
   );
   await page.mouse.wheel(0, -100);
   await expect(page.getByLabel("Zoomstufe")).not.toHaveText("100 %");
@@ -615,6 +678,44 @@ test("replacing an active world requires confirmation", async ({ page }) => {
   );
 });
 
+test("panning within a sector still requires confirmation before replacing the world", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await expect(seedInput).toBeEnabled();
+  const activeSeed = await seedInput.inputValue();
+  const nextSeed = activeSeed === "0" ? "1" : "0";
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  const bounds = await board.boundingBox();
+  expect(bounds).not.toBeNull();
+
+  await page.mouse.move(
+    bounds!.x + bounds!.width * 0.75,
+    bounds!.y + bounds!.height * 0.8,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    bounds!.x + bounds!.width * 0.65,
+    bounds!.y + bounds!.height * 0.8,
+    { steps: 4 },
+  );
+  await page.mouse.up();
+  await expect(page.getByLabel("Sektorposition")).toHaveText("0, 0");
+
+  let dialogMessage: string | undefined;
+  page.once("dialog", async (dialog) => {
+    dialogMessage = dialog.message();
+    await dialog.dismiss();
+  });
+  await seedInput.fill(nextSeed);
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+
+  expect(dialogMessage).toContain("ersetzt den aktiven lokalen Spielstand");
+  await expect(seedInput).toHaveValue(activeSeed);
+});
+
 test("language and theme can be changed and persist", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => {
@@ -657,7 +758,7 @@ test("language and theme can be changed and persist", async ({ page }) => {
 test("browser language preselects English", async ({ browser }) => {
   const context = await browser.newContext({ locale: "en-US" });
   const page = await context.newPage();
-  await page.goto("http://127.0.0.1:3000/");
+  await page.goto("/");
 
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(

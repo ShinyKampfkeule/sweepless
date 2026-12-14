@@ -2,6 +2,8 @@
 
 Eine lokal startbare Minesweeper-Endloswelt mit einem garantiert sicheren ersten Zug. Minentreffer sperren nur den betroffenen Sektor: Sobald sechs seiner acht Nachbarsektoren gelöst sind, wird er automatisch freigeschaltet.
 
+Die Minenwelt füllt den Bildschirm. Die Kamera startet in der Mitte von Sektor 0,0 und rendert sichtbare Zellen mit kleinem Randpuffer dynamisch; dezente Linien markieren 10×10-Sektorgrenzen.
+
 ## Steuerung
 
 - Zellen per Klick oder Tippen aufdecken; der erste Zug bleibt sicher.

@@ -24,11 +24,16 @@ import {
   type Position,
 } from "@/lib/world";
 
-const CELL_COUNT = SECTOR_SIZE * SECTOR_SIZE;
 const COLUMNS = "ABCDEFGHIJ";
 const MIN_ZOOM = 0.7;
 const MAX_ZOOM = 1.5;
+const GRID_CELL_SIZE = 36;
+const VIEWPORT_BUFFER = 2;
 const CASCADE_BATCH_SIZE = 40;
+const START_CAMERA: Position = {
+  x: (SECTOR_SIZE - 1) / 2,
+  y: (SECTOR_SIZE - 1) / 2,
+};
 const WORLD_STORAGE_KEY = "sweepless.world.v1";
 const LANGUAGE_STORAGE_KEY = "sweepless-language";
 const THEME_STORAGE_KEY = "sweepless-theme";
@@ -43,11 +48,6 @@ const translations = {
     endlessWorld: "ENDLOSE MINENWELT",
     sector: "Sektor",
     sectorCells: "10 × 10 Zellen",
-    sectorNavigation: "Sektor-Navigation",
-    north: "Sektor nach Norden",
-    west: "Sektor nach Westen",
-    east: "Sektor nach Osten",
-    south: "Sektor nach Süden",
     zoom: "Zoom",
     solved: "Gelöste Sektoren",
     revealed: "Aufgedeckte Zellen",
@@ -105,11 +105,6 @@ const translations = {
     endlessWorld: "ENDLESS MINESWEEPER WORLD",
     sector: "Sector",
     sectorCells: "10 × 10 cells",
-    sectorNavigation: "Sector navigation",
-    north: "Move sector north",
-    west: "Move sector west",
-    east: "Move sector east",
-    south: "Move sector south",
     zoom: "Zoom",
     solved: "Solved sectors",
     revealed: "Revealed cells",
@@ -209,6 +204,20 @@ function sectorOfCell(position: Position): Position {
   };
 }
 
+function sectorAtCamera(camera: Position): Position {
+  return sectorOfCell({
+    x: Math.floor(camera.x + 0.5),
+    y: Math.floor(camera.y + 0.5),
+  });
+}
+
+function cameraForSector(sector: Position): Position {
+  return {
+    x: sector.x * SECTOR_SIZE + START_CAMERA.x,
+    y: sector.y * SECTOR_SIZE + START_CAMERA.y,
+  };
+}
+
 function isSectorSolved(
   sector: Position,
   seed: number,
@@ -282,6 +291,17 @@ function isPosition(value: unknown): value is Position {
   );
 }
 
+function isCameraPosition(value: unknown): value is Position {
+  if (!value || typeof value !== "object") return false;
+  const position = value as Partial<Position>;
+  return (
+    typeof position.x === "number" &&
+    Number.isFinite(position.x) &&
+    typeof position.y === "number" &&
+    Number.isFinite(position.y)
+  );
+}
+
 function stringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -312,7 +332,8 @@ export function GameBoard() {
   const [cascadeQueue, setCascadeQueue] = useState<Position[]>([]);
   const cascadeQueueRef = useRef<Position[]>([]);
   const cascadeSeenRef = useRef<Set<string>>(new Set());
-  const [sector, setSector] = useState<Position>({ x: 0, y: 0 });
+  const [camera, setCamera] = useState<Position>(START_CAMERA);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(1);
   const [status, setStatus] = useState("Wähle ein Feld — dein erster Zug ist sicher.");
   const [isHydrated, setIsHydrated] = useState(false);
@@ -320,6 +341,22 @@ export function GameBoard() {
   const [theme, setTheme] = useState<Theme>("dark");
   const [preferencesHydrated, setPreferencesHydrated] = useState(false);
   const text = translations[language];
+  const sector = useMemo(() => sectorAtCamera(camera), [camera]);
+  const cellSize = GRID_CELL_SIZE * zoom;
+  const grid = useMemo(() => {
+    if (viewportSize.width === 0 || viewportSize.height === 0) return null;
+
+    const columnCount = Math.ceil(viewportSize.width / cellSize) + VIEWPORT_BUFFER * 2;
+    const rowCount = Math.ceil(viewportSize.height / cellSize) + VIEWPORT_BUFFER * 2;
+    const columns = columnCount + (columnCount % 2);
+    const rows = rowCount + (rowCount % 2);
+    return {
+      columns,
+      rows,
+      startX: Math.floor(camera.x - (columns - 1) / 2),
+      startY: Math.floor(camera.y - (rows - 1) / 2),
+    };
+  }, [camera, cellSize, viewportSize]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -359,7 +396,7 @@ export function GameBoard() {
   const gestureStart = useRef<{
     pointerId: number;
     point: PointerPoint;
-    sector: Position;
+    camera: Position;
   } | null>(null);
   const pinchStart = useRef<{ distance: number; zoom: number } | null>(null);
   const longPressStart = useRef<{
@@ -440,11 +477,20 @@ export function GameBoard() {
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [sector]);
+  }, [camera]);
 
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
+
+    const resizeObserver = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      setViewportSize({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      });
+    });
+    resizeObserver.observe(element);
 
     const handleWheel = (event: WheelEvent) => {
       event.preventDefault();
@@ -453,6 +499,7 @@ export function GameBoard() {
 
     element.addEventListener("wheel", handleWheel, { passive: false });
     return () => {
+      resizeObserver.disconnect();
       element.removeEventListener("wheel", handleWheel);
       if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
     };
@@ -471,6 +518,7 @@ export function GameBoard() {
           lockedSectors?: string[];
           unlockedSectors?: string[];
           mineHits?: unknown;
+          camera?: unknown;
           sector?: Position;
           zoom?: unknown;
           status?: unknown;
@@ -494,8 +542,10 @@ export function GameBoard() {
               ? saved.mineHits
               : 0,
           );
-          if (isPosition(saved.sector)) {
-            setSector(saved.sector);
+          if (isCameraPosition(saved.camera)) {
+            setCamera(saved.camera);
+          } else if (isPosition(saved.sector)) {
+            setCamera(cameraForSector(saved.sector));
           }
           if (
             typeof saved.zoom === "number" &&
@@ -534,6 +584,7 @@ export function GameBoard() {
         lockedSectors: [...lockedSectors],
         unlockedSectors: [...unlockedSectors],
         mineHits,
+        camera,
         sector,
         zoom,
         status,
@@ -549,6 +600,7 @@ export function GameBoard() {
     lockedSectors,
     unlockedSectors,
     mineHits,
+    camera,
     sector,
     zoom,
     status,
@@ -562,8 +614,8 @@ export function GameBoard() {
       flagged.size > 0 ||
       lockedSectors.size > 0 ||
       mineHits > 0 ||
-      sector.x !== 0 ||
-      sector.y !== 0
+      camera.x !== START_CAMERA.x ||
+      camera.y !== START_CAMERA.y
     );
   }
 
@@ -588,7 +640,7 @@ export function GameBoard() {
     cascadeQueueRef.current = [];
     cascadeSeenRef.current = new Set();
     setCascadeQueue([]);
-    setSector({ x: 0, y: 0 });
+    setCamera(START_CAMERA);
     setZoom(1);
     setStatus(nextStatus);
   }
@@ -846,7 +898,7 @@ export function GameBoard() {
     pointerPositions.current.set(event.pointerId, point);
 
     if (pointerPositions.current.size === 1) {
-      gestureStart.current = { pointerId: event.pointerId, point, sector };
+      gestureStart.current = { pointerId: event.pointerId, point, camera };
       pinchStart.current = null;
       didDrag.current = false;
     } else if (pointerPositions.current.size === 2) {
@@ -904,24 +956,12 @@ export function GameBoard() {
     const wasPinching = pinchStart.current !== null;
     const start = gestureStart.current;
     if (allowPan && !wasPinching && start?.pointerId === event.pointerId) {
-      const bounds = viewport.current?.getBoundingClientRect();
-      if (bounds) {
-        const deltaX = event.clientX - start.point.x;
-        const deltaY = event.clientY - start.point.y;
-        const threshold = Math.max(40, bounds.width * 0.2);
-        const xOffset =
-          Math.trunc(Math.abs(deltaX) / threshold) *
-          (deltaX < 0 ? 1 : -1);
-        const yOffset =
-          Math.trunc(Math.abs(deltaY) / threshold) *
-          (deltaY < 0 ? 1 : -1);
-        if (xOffset !== 0 || yOffset !== 0) {
-          setSector({
-            x: start.sector.x + xOffset,
-            y: start.sector.y + yOffset,
-          });
-        }
-      }
+      const deltaX = event.clientX - start.point.x;
+      const deltaY = event.clientY - start.point.y;
+      setCamera({
+        x: Math.round(start.camera.x - deltaX / cellSize - 0.5) + 0.5,
+        y: Math.round(start.camera.y - deltaY / cellSize - 0.5) + 0.5,
+      });
     }
 
     if (longPressStart.current?.pointerId === event.pointerId) {
@@ -976,7 +1016,7 @@ export function GameBoard() {
       nextSector.y !== sector.y
     ) {
       pendingFocus.current = nextPosition;
-      setSector(nextSector);
+      setCamera(cameraForSector(nextSector));
       return;
     }
 
@@ -996,12 +1036,168 @@ export function GameBoard() {
   return (
     <main
       data-hydrated={isHydrated ? "true" : "false"}
-      className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-6 sm:px-8 sm:py-10"
+      className="relative h-dvh w-full overflow-hidden"
     >
-      <header className="flex items-center justify-between border-b border-white/10 pb-5">
+      <div
+        aria-label={text.mineWorld}
+        className="absolute inset-0 z-0 overflow-hidden bg-slate-950/60 touch-none select-none"
+        onClickCapture={(event) => {
+          if (!didDrag.current && !suppressClick.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+          didDrag.current = false;
+          suppressClick.current = false;
+        }}
+        onPointerCancel={(event) => finishPointer(event, false)}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(event) => finishPointer(event, true)}
+        ref={viewport}
+        role="group"
+      >
+        {grid && (
+          <div
+            className="absolute left-1/2 top-1/2 grid -translate-x-1/2 -translate-y-1/2 gap-px"
+            style={{
+              gridTemplateColumns: `repeat(${grid.columns}, ${cellSize}px)`,
+              gridTemplateRows: `repeat(${grid.rows}, ${cellSize}px)`,
+            }}
+          >
+            {Array.from(
+              { length: grid.columns * grid.rows },
+              (_, index) => {
+                const position = {
+                  x: grid.startX + (index % grid.columns),
+                  y: grid.startY + Math.floor(index / grid.columns),
+                };
+                const key = positionKey(position);
+                const isRevealed = revealed.has(key);
+                const isFlagged = flagged.has(key);
+                const cellSector = sectorOfCell(position);
+                const cellSectorLocked = isSectorLocked(cellSector);
+                const mine =
+                  isRevealed && isMine(seed, position, safeStart);
+                const neighborCount =
+                  isRevealed && !mine
+                    ? countNeighborMines(seed, position, safeStart)
+                    : null;
+                const sectorLabel =
+                  cellSector.x === 0 && cellSector.y === 0
+                    ? ""
+                    : `${text.sector} ${cellSector.x}, ${cellSector.y}: `;
+                const sectorLines = [
+                  position.x % SECTOR_SIZE === 0
+                    ? "border-l-2 border-l-slate-400/25"
+                    : "",
+                  position.y % SECTOR_SIZE === 0
+                    ? "border-t-2 border-t-slate-400/25"
+                    : "",
+                ].join(" ");
+
+                return (
+                  <button
+                    key={key}
+                    data-world-x={position.x}
+                    data-world-y={position.y}
+                    aria-label={
+                      isRevealed
+                        ? `${sectorLabel}${text.cell} ${cellName(position)}, ${mine ? text.mine : `${neighborCount} ${text.neighborMines}`}`
+                        : `${sectorLabel}${text.cell} ${cellName(position)}, ${isFlagged ? `${text.marked}, ` : ""}${text.covered}`
+                    }
+                    aria-pressed={isRevealed || isFlagged}
+                    aria-disabled={cellSectorLocked}
+                    className={`flex size-full min-w-0 items-center justify-center rounded-[2px] text-[10px] font-bold transition duration-150 ${
+                      isRevealed
+                        ? mine
+                          ? "bg-rose-500/20 text-rose-300"
+                          : "bg-slate-800 text-emerald-200"
+                        : isFlagged
+                          ? "border border-amber-300/50 bg-amber-300/10 text-amber-200"
+                          : cellSectorLocked
+                            ? "cursor-not-allowed border border-slate-700/80 bg-slate-800/80 text-slate-500 opacity-60"
+                            : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                    } ${sectorLines}`}
+                    onClick={() => revealCell(position)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      const touchContextMenu =
+                        "pointerType" in event.nativeEvent &&
+                        event.nativeEvent.pointerType === "touch";
+                      const pendingTouch =
+                        longPressStart.current?.key === key &&
+                        longPressTimer.current !== null;
+                      if (touchContextMenu || pendingTouch) {
+                        if (pendingTouch) {
+                          if (longPressTimer.current) {
+                            window.clearTimeout(longPressTimer.current);
+                          }
+                          longPressTimer.current = null;
+                          longPressTriggered.current = true;
+                          recentLongPress.current = {
+                            key,
+                            timestamp: Date.now(),
+                          };
+                          toggleFlag(position);
+                        } else if (recentLongPress.current?.key === key) {
+                          recentLongPress.current = null;
+                        }
+                        return;
+                      }
+
+                      const recent = recentLongPress.current;
+                      if (
+                        recent?.key === key &&
+                        Date.now() - recent.timestamp < 1000
+                      ) {
+                        recentLongPress.current = null;
+                        return;
+                      }
+                      toggleFlag(position);
+                    }}
+                    onPointerDown={(event) =>
+                      handleCellPointerDown(position, event)
+                    }
+                    onKeyDown={(event) => {
+                      const movement: Record<string, Position> = {
+                        ArrowDown: { x: 0, y: 1 },
+                        ArrowLeft: { x: -1, y: 0 },
+                        ArrowRight: { x: 1, y: 0 },
+                        ArrowUp: { x: 0, y: -1 },
+                      };
+                      const offset = movement[event.key];
+
+                      if (offset) {
+                        event.preventDefault();
+                        navigateCell(position, offset.x, offset.y);
+                      } else if (
+                        event.key.toLowerCase() === "f" &&
+                        !event.repeat
+                      ) {
+                        event.preventDefault();
+                        toggleFlag(position);
+                      }
+                    }}
+                    type="button"
+                  >
+                    {isRevealed
+                      ? mine
+                        ? "✹"
+                        : neighborCount || ""
+                      : isFlagged
+                        ? "⚑"
+                        : ""}
+                  </button>
+                );
+              },
+            )}
+          </div>
+        )}
+      </div>
+
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between border-b border-white/10 bg-background/80 px-4 py-3 backdrop-blur-sm">
         <Link
           aria-label={language === "de" ? "Sweepless Startseite" : "Sweepless home"}
-          className="flex items-center gap-3"
+          className="pointer-events-auto flex items-center gap-3"
           href="/"
         >
           <span className="flex size-10 items-center justify-center rounded-xl bg-emerald-300 text-slate-950">
@@ -1026,6 +1222,7 @@ export function GameBoard() {
               }}
               size="sm"
               variant="secondary"
+              className="pointer-events-auto"
             >
               {language === "de" ? "DE" : "EN"}
             </Button>
@@ -1040,24 +1237,25 @@ export function GameBoard() {
             }}
             size="sm"
             variant="secondary"
+            className="pointer-events-auto"
           >
             {theme === "dark" ? text.dark : text.light}
           </Button>
         </div>
       </header>
 
-      <section className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center pt-10 text-center sm:pt-14">
-        <p className="mb-3 text-xs font-bold uppercase tracking-[0.24em] text-emerald-300">
+      <section className="pointer-events-none absolute left-4 right-4 top-[4.5rem] z-20 mx-auto flex max-h-[calc(100dvh-6rem)] w-auto max-w-xl flex-col items-center overflow-y-auto rounded-2xl border border-white/10 bg-card/70 p-4 text-center shadow-xl backdrop-blur-md sm:left-8 sm:right-auto sm:top-20 sm:max-h-[calc(100dvh-6rem)] sm:w-[min(100%-4rem,34rem)] sm:p-5">
+        <p className="mb-3 hidden text-xs font-bold uppercase tracking-[0.24em] text-emerald-300 sm:block">
           {text.adventure}
         </p>
-        <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+        <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-4xl">
           {text.heading}
         </h1>
-        <p className="mt-3 max-w-md text-sm leading-6 text-slate-400 sm:text-base">
+        <p className="mt-3 hidden max-w-md text-sm leading-6 text-slate-400 sm:block sm:text-base">
           {text.intro}
         </p>
 
-        <div className="mt-8 w-full rounded-2xl border border-white/10 bg-card/90 px-4 py-3 text-left sm:px-5">
+        <div className="mt-3 w-full rounded-2xl border border-white/10 bg-card/90 px-4 py-3 text-left sm:mt-8 sm:px-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
@@ -1073,7 +1271,7 @@ export function GameBoard() {
             </div>
             <Button
               aria-label={text.newWorld}
-              className="shrink-0"
+              className="pointer-events-auto shrink-0"
               disabled={!isHydrated}
               onClick={startNewWorld}
               size="icon"
@@ -1088,7 +1286,7 @@ export function GameBoard() {
               <span className="sr-only">Seed</span>
               <input
                 id="seed"
-                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-slate-200 outline-none focus:border-emerald-300"
+                className="pointer-events-auto h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-slate-200 outline-none focus:border-emerald-300"
                 disabled={!isHydrated}
                 inputMode="numeric"
                 onChange={(event) =>
@@ -1102,6 +1300,7 @@ export function GameBoard() {
             </label>
             <Button
               aria-label={text.applySeed}
+              className="pointer-events-auto"
               disabled={!isHydrated}
               onClick={applySeed}
               size="sm"
@@ -1111,6 +1310,7 @@ export function GameBoard() {
             </Button>
             <Button
               aria-label={text.copySeed}
+              className="pointer-events-auto"
               disabled={!isHydrated}
               onClick={copySeed}
               size="icon"
@@ -1205,7 +1405,7 @@ export function GameBoard() {
         {cascadeQueue.length > 0 && (
           <Button
             aria-label={text.continueCascade}
-            className="mt-3"
+            className="pointer-events-auto mt-3"
             onClick={() => {
               if (safeStart) processCascadeBatch(safeStart);
             }}
@@ -1216,171 +1416,6 @@ export function GameBoard() {
           </Button>
         )}
 
-        <div className="mt-4 w-full overflow-hidden rounded-2xl">
-          <div
-            aria-label={text.mineWorld}
-            className="grid w-full grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-slate-950/60 p-1.5 shadow-2xl shadow-black/30 touch-none select-none cursor-grab sm:gap-1.5 sm:p-2"
-            onClickCapture={(event) => {
-              if (!didDrag.current && !suppressClick.current) return;
-              event.preventDefault();
-              event.stopPropagation();
-              didDrag.current = false;
-              suppressClick.current = false;
-            }}
-            onPointerCancel={(event) => finishPointer(event, false)}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={(event) => finishPointer(event, true)}
-            ref={viewport}
-            role="group"
-            style={{
-              transform: `scale(${zoom})`,
-              transformOrigin: "center center",
-            }}
-          >
-            {[-1, 0, 1].flatMap((yOffset) =>
-              [-1, 0, 1].map((xOffset) => {
-                const renderedSector = {
-                  x: sector.x + xOffset,
-                  y: sector.y + yOffset,
-                };
-
-                return (
-                  <div
-                    key={positionKey(renderedSector)}
-                    data-sector-x={renderedSector.x}
-                    data-sector-y={renderedSector.y}
-                    className="grid min-w-0 grid-cols-10 gap-px rounded border border-slate-800/60 p-px"
-                  >
-                    {Array.from({ length: CELL_COUNT }, (_, index) => {
-                      const localX = index % SECTOR_SIZE;
-                      const localY = Math.floor(index / SECTOR_SIZE);
-                      const position = {
-                        x: renderedSector.x * SECTOR_SIZE + localX,
-                        y: renderedSector.y * SECTOR_SIZE + localY,
-                      };
-                      const key = positionKey(position);
-                      const isRevealed = revealed.has(key);
-                      const isFlagged = flagged.has(key);
-                      const cellSector = sectorOfCell(position);
-                      const cellSectorLocked = isSectorLocked(cellSector);
-                      const mine =
-                        isRevealed && isMine(seed, position, safeStart);
-                      const neighborCount =
-                        isRevealed && !mine
-                          ? countNeighborMines(seed, position, safeStart)
-                          : null;
-
-                      return (
-                        <button
-                          key={index}
-                          data-world-x={position.x}
-                          data-world-y={position.y}
-                          aria-label={
-                            isRevealed
-                              ? `${renderedSector.x === 0 && renderedSector.y === 0 ? "" : `${text.sector} ${renderedSector.x}, ${renderedSector.y}: `}${text.cell} ${cellName(position)}, ${mine ? text.mine : `${neighborCount} ${text.neighborMines}`}`
-                              : `${renderedSector.x === 0 && renderedSector.y === 0 ? "" : `${text.sector} ${renderedSector.x}, ${renderedSector.y}: `}${text.cell} ${cellName(position)}, ${isFlagged ? `${text.marked}, ` : ""}${text.covered}`
-                          }
-                          aria-pressed={isRevealed || isFlagged}
-                          aria-disabled={cellSectorLocked}
-                          className={`flex aspect-square min-w-0 items-center justify-center rounded-[2px] text-[8px] font-bold transition duration-150 sm:text-[10px] ${
-                            isRevealed
-                              ? mine
-                                ? "bg-rose-500/20 text-rose-300"
-                                : "bg-slate-800 text-emerald-200"
-                              : isFlagged
-                                ? "border border-amber-300/50 bg-amber-300/10 text-amber-200"
-                                : cellSectorLocked
-                                  ? "cursor-not-allowed border border-slate-700/80 bg-slate-800/80 text-slate-500 opacity-60"
-                                  : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
-                          }`}
-                          onClick={() => revealCell(position)}
-                          onContextMenu={(event) => {
-                            event.preventDefault();
-                            const touchContextMenu =
-                              "pointerType" in event.nativeEvent &&
-                              event.nativeEvent.pointerType === "touch";
-                            const pendingTouch =
-                              longPressStart.current?.key === key &&
-                              longPressTimer.current !== null;
-                            if (touchContextMenu || pendingTouch) {
-                              if (pendingTouch) {
-                                if (longPressTimer.current) {
-                                  window.clearTimeout(longPressTimer.current);
-                                }
-                                longPressTimer.current = null;
-                                longPressTriggered.current = true;
-                                recentLongPress.current = {
-                                  key,
-                                  timestamp: Date.now(),
-                                };
-                                toggleFlag(position);
-                              } else if (recentLongPress.current?.key === key) {
-                                recentLongPress.current = null;
-                              }
-                              return;
-                            }
-
-                            const recent = recentLongPress.current;
-                            if (
-                              recent?.key === key &&
-                              Date.now() - recent.timestamp < 1000
-                            ) {
-                              recentLongPress.current = null;
-                              return;
-                            }
-                            toggleFlag(position);
-                          }}
-                          onPointerDown={(event) =>
-                            handleCellPointerDown(position, event)
-                          }
-                          onKeyDown={(event) => {
-                            const movement: Record<string, Position> = {
-                              ArrowDown: { x: 0, y: 1 },
-                              ArrowLeft: { x: -1, y: 0 },
-                              ArrowRight: { x: 1, y: 0 },
-                              ArrowUp: { x: 0, y: -1 },
-                            };
-                            const offset = movement[event.key];
-
-                            if (offset) {
-                              event.preventDefault();
-                              navigateCell(position, offset.x, offset.y);
-                            } else if (
-                              event.key.toLowerCase() === "f" &&
-                              !event.repeat
-                            ) {
-                              event.preventDefault();
-                              toggleFlag(position);
-                            }
-                          }}
-                          type="button"
-                        >
-                          {isRevealed
-                            ? mine
-                              ? "✹"
-                              : neighborCount || ""
-                            : isFlagged
-                              ? "⚑"
-                              : ""}
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              }),
-            )}
-          </div>
-        </div>
-
-        <p
-          aria-live="polite"
-          className="mt-4 min-h-6 text-sm font-medium text-emerald-200"
-          role="status"
-        >
-          {status}
-        </p>
-
         <p className="mt-2 text-xs leading-5 text-slate-500">
           {text.controlHint}
         </p>
@@ -1389,6 +1424,13 @@ export function GameBoard() {
           {text.footerTagline}
         </p>
       </section>
+      <p
+        aria-live="polite"
+        className="pointer-events-none absolute inset-x-4 bottom-3 z-20 mx-auto max-w-xl rounded-lg bg-background/70 px-3 py-2 text-center text-sm font-medium text-emerald-200 backdrop-blur-sm sm:left-8 sm:right-auto sm:inset-x-auto sm:text-left"
+        role="status"
+      >
+        {status}
+      </p>
     </main>
   );
   /* eslint-enable react-hooks/refs */
