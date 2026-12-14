@@ -9,6 +9,15 @@
   --border: #243344;
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: #f3f7f5;
+  --foreground: #102019;
+  --card: #ffffff;
+  --muted: #5f746b;
+  --border: #cbd8d2;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

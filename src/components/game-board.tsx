@@ -34,6 +34,170 @@ const MIN_ZOOM = 0.7;
 const MAX_ZOOM = 1.5;
 const CASCADE_BATCH_SIZE = 40;
 const WORLD_STORAGE_KEY = "sweepless.world.v1";
+const LANGUAGE_STORAGE_KEY = "sweepless-language";
+const THEME_STORAGE_KEY = "sweepless-theme";
+type Language = "de" | "en";
+type Theme = "dark" | "light";
+
+const translations = {
+  de: {
+    adventure: "Dein Abenteuer beginnt hier",
+    heading: "Der erste Schritt ist sicher.",
+    intro: "Decke ein Feld auf und erkunde eine immer weiter wachsende Minenwelt. Dein erster Zug kann keine Mine treffen.",
+    endlessWorld: "ENDLOSE MINENWELT",
+    sector: "Sektor",
+    sectorCells: "10 × 10 Zellen",
+    sectorNavigation: "Sektor-Navigation",
+    north: "Sektor nach Norden",
+    west: "Sektor nach Westen",
+    east: "Sektor nach Osten",
+    south: "Sektor nach Süden",
+    zoom: "Zoom",
+    solved: "Gelöste Sektoren",
+    revealed: "Aufgedeckte Zellen",
+    hits: "Minentreffer",
+    locked: "Gesperrt",
+    free: "Frei",
+    lockedSector: "Gesperrter Sektor",
+    freeSector: "Freigeschalteter Sektor",
+    neighborSector: "Nachbarsektor",
+    solvedState: "gelöst",
+    unsolvedState: "ungelöst",
+    continueCascade: "Kaskade fortsetzen",
+    mineWorld: "Minenwelt",
+    mine: "Mine",
+    neighborMines: "Nachbarminen",
+    covered: "verdeckt",
+    marked: "markiert",
+    cell: "Zelle",
+    statusReady: "Wähle ein Feld — dein erster Zug ist sicher.",
+    statusFirst: "Erste Zelle sicher aufgedeckt.",
+    statusCascade: "Kaskade gestartet.",
+    statusLocked: (x: number, y: number) => `Minentreffer — Sektor ${x}, ${y} gesperrt.`,
+    statusUnlocked: "Sektor automatisch freigeschaltet: 6/6",
+    controlHint: "Linksklick deckt auf · Rechtsklick markiert · F-Taste markiert",
+    sectorHint: "Ein gesperrter Sektor bleibt gesperrt. Löse sechs seiner acht Nachbarsektoren (6/6), um ihn wieder freizuschalten.",
+    unlockProgress: "Freischaltfortschritt",
+    neighborSectors: "Nachbarsektoren",
+    replaceConfirm: "Die neue Minenwelt ersetzt den aktiven lokalen Spielstand. Wirklich fortfahren?",
+    footerTagline: "Eine Zelle, acht Nachbarn — was liegt dahinter?",
+    replaceCancelled: "Ersetzen der Minenwelt abgebrochen.",
+    invalidSeed: "Ungültiger Seed. Verwende eine Zahl von 0 bis 4294967295.",
+    seedCopied: "Seed in die Zwischenablage kopiert.",
+    newWorldReady: "Neue Minenwelt bereit. Dein erster Zug ist sicher.",
+    seedWorldReady: "Minenwelt mit eingegebenem Seed bereit.",
+    cascadeComplete: "Kaskade vollständig aufgedeckt.",
+    cascadeWaiting: (count: number) => `Kaskade in Batches aufgedeckt — ${count} Zellen warten.`,
+    existingCascadeWaiting: "Zelle aufgedeckt — bestehende Kaskade wartet auf Fortsetzung.",
+    neighborsOpened: (count: number) => `${count} Nachbarminen aufgedeckt.`,
+    flagMarked: (name: string) => `Zelle ${name} markiert.`,
+    flagRemoved: (name: string) => `Markierung von Zelle ${name} entfernt.`,
+    newWorld: "Neue Minenwelt",
+    applySeed: "Seed übernehmen",
+    copySeed: "Seed kopieren",
+    language: "Sprache",
+    german: "Deutsch",
+    english: "English",
+    theme: "Theme",
+    dark: "Dunkel",
+    light: "Hell",
+  },
+  en: {
+    adventure: "Your adventure starts here",
+    heading: "The first step is safe.",
+    intro: "Reveal a cell and explore an ever-growing Minesweeper world. Your first move cannot hit a mine.",
+    endlessWorld: "ENDLESS MINESWEEPER WORLD",
+    sector: "Sector",
+    sectorCells: "10 × 10 cells",
+    sectorNavigation: "Sector navigation",
+    north: "Move sector north",
+    west: "Move sector west",
+    east: "Move sector east",
+    south: "Move sector south",
+    zoom: "Zoom",
+    solved: "Solved sectors",
+    revealed: "Revealed cells",
+    hits: "Mine hits",
+    locked: "Locked",
+    free: "Free",
+    lockedSector: "Locked sector",
+    freeSector: "Unlocked sector",
+    neighborSector: "Neighbor sector",
+    solvedState: "solved",
+    unsolvedState: "unsolved",
+    continueCascade: "Continue reveal cascade",
+    mineWorld: "Minesweeper world",
+    mine: "Mine",
+    neighborMines: "neighbor mines",
+    covered: "covered",
+    marked: "marked",
+    cell: "Cell",
+    statusReady: "Choose a cell — your first move is safe.",
+    statusFirst: "First cell revealed safely.",
+    statusCascade: "Reveal cascade started.",
+    statusLocked: (x: number, y: number) => `Mine hit — sector ${x}, ${y} is locked.`,
+    statusUnlocked: "Sector automatically unlocked: 6/6",
+    controlHint: "Left click reveals · right click marks · F key marks",
+    sectorHint: "A locked sector stays locked. Solve six of its eight neighboring sectors (6/6) to unlock it again.",
+    unlockProgress: "Unlock progress",
+    neighborSectors: "Neighbor sectors",
+    replaceConfirm: "The new Minesweeper world replaces the active local progress. Continue?",
+    footerTagline: "One cell, eight neighbors — what lies beneath?",
+    replaceCancelled: "Replacing the Minesweeper world was cancelled.",
+    invalidSeed: "Invalid seed. Use a number from 0 to 4294967295.",
+    seedCopied: "Seed copied to the clipboard.",
+    newWorldReady: "New Minesweeper world ready. Your first move is safe.",
+    seedWorldReady: "Minesweeper world with the entered seed is ready.",
+    cascadeComplete: "Reveal cascade completed.",
+    cascadeWaiting: (count: number) => `Reveal cascade processed in batches — ${count} cells waiting.`,
+    existingCascadeWaiting: "Cell revealed — the existing cascade is waiting to continue.",
+    neighborsOpened: (count: number) => `${count} neighboring mines revealed.`,
+    flagMarked: (name: string) => `Cell ${name} marked.`,
+    flagRemoved: (name: string) => `Mark from cell ${name} removed.`,
+    newWorld: "New Minesweeper world",
+    applySeed: "Apply seed",
+    copySeed: "Copy seed",
+    language: "Language",
+    german: "Deutsch",
+    english: "English",
+    theme: "Theme",
+    dark: "Dark",
+    light: "Light",
+  },
+} as const;
+
+function translateStatus(status: string, language: Language): string {
+  const text = translations[language];
+  if (status.includes("Wähle ein Feld") || status.includes("Choose a cell")) return text.statusReady;
+  if (status.includes("6/6")) return text.statusUnlocked;
+  if (status.includes("Erste Zelle") || status.includes("First cell")) return text.statusFirst;
+  if (status.includes("Kaskade gestartet") || status.includes("cascade started")) return text.statusCascade;
+  if (status.includes("Kaskade vollständig") || status.includes("cascade completed")) return text.cascadeComplete;
+  if (status.includes("bestehende Kaskade") || status.includes("existing cascade")) return text.existingCascadeWaiting;
+  if (status.includes("Ungültiger Seed") || status.includes("Invalid seed")) return text.invalidSeed;
+  if (status.includes("Seed in die Zwischenablage") || status.includes("Seed copied")) return text.seedCopied;
+  if (status.includes("abgebrochen") || status.includes("cancelled")) return text.replaceCancelled;
+  if (status.includes("Neue Minenwelt bereit") || status.includes("New Minesweeper world ready")) return text.newWorldReady;
+  if (status.includes("Minenwelt mit eingegebenem Seed") || status.includes("Minesweeper world with the entered seed")) return text.seedWorldReady;
+
+  const lockedMatch = status.match(/(?:Sektor|sector) (-?\d+), (-?\d+)/);
+  if (
+    status.includes("Minentreffer") ||
+    status.includes("Mine hit")
+  ) {
+    if (lockedMatch) return text.statusLocked(Number(lockedMatch[1]), Number(lockedMatch[2]));
+  }
+  const waitingMatch = status.match(/(\d+) Zellen warten|(\d+) cells waiting/);
+  if (waitingMatch) return text.cascadeWaiting(Number(waitingMatch[1] ?? waitingMatch[2]));
+  const neighborMatch = status.match(/(\d+) Nachbarminen|(\d+) neighboring mines/);
+  if (neighborMatch) return text.neighborsOpened(Number(neighborMatch[1] ?? neighborMatch[2]));
+  const markedMatch = status.match(/Zelle (.+) markiert|Cell (.+) marked/);
+  if (markedMatch) return text.flagMarked(markedMatch[1] ?? markedMatch[2]);
+  const removedMatch = status.match(/Markierung von Zelle (.+) entfernt|Mark from cell (.+) removed/);
+  if (removedMatch) return text.flagRemoved(removedMatch[1] ?? removedMatch[2]);
+  return status;
+}
+
 const SECTOR_NEIGHBOR_OFFSETS = [-1, 0, 1].flatMap((yOffset) =>
   [-1, 0, 1]
     .filter((xOffset) => xOffset !== 0 || yOffset !== 0)
@@ -155,6 +319,43 @@ export function GameBoard() {
   const [zoom, setZoom] = useState(1);
   const [status, setStatus] = useState("Wähle ein Feld — dein erster Zug ist sicher.");
   const [isHydrated, setIsHydrated] = useState(false);
+  const [language, setLanguage] = useState<Language>("de");
+  const [theme, setTheme] = useState<Theme>("dark");
+  const [preferencesHydrated, setPreferencesHydrated] = useState(false);
+  const text = translations[language];
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const storedLanguage = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+      const nextLanguage: Language =
+        storedLanguage === "de" || storedLanguage === "en"
+          ? storedLanguage
+          : navigator.language.toLowerCase().startsWith("de")
+            ? "de"
+            : "en";
+      const storedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+      setLanguage(nextLanguage);
+      setTheme(storedTheme === "light" ? "light" : "dark");
+      setPreferencesHydrated(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!preferencesHydrated) return;
+    document.documentElement.lang = language;
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [language, preferencesHydrated, theme]);
+
+  useEffect(() => {
+    if (!preferencesHydrated) return;
+    const frame = window.requestAnimationFrame(() => {
+      setStatus((current) => translateStatus(current, language));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [language, preferencesHydrated]);
   const pendingFocus = useRef<Position | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const pointerPositions = useRef(new Map<number, PointerPoint>());
@@ -372,9 +573,7 @@ export function GameBoard() {
   function confirmWorldReplacement() {
     return (
       !worldHasProgress() ||
-      window.confirm(
-        "Die neue Minenwelt ersetzt den aktiven lokalen Spielstand. Wirklich fortfahren?",
-      )
+      window.confirm(text.replaceConfirm)
     );
   }
 
@@ -399,33 +598,33 @@ export function GameBoard() {
 
   function startNewWorld() {
     if (!confirmWorldReplacement()) {
-      setStatus("Ersetzen der Minenwelt abgebrochen.");
+      setStatus(text.replaceCancelled);
       return;
     }
     const nextSeed = globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
     replaceWorld(
       nextSeed,
-      "Neue Minenwelt bereit. Dein erster Zug ist sicher.",
+      text.newWorldReady,
     );
   }
 
   function applySeed() {
     const parsed = parseSeed(seedInput);
     if (parsed === null) {
-      setStatus("Ungültiger Seed. Verwende eine Zahl von 0 bis 4294967295.");
+      setStatus(text.invalidSeed);
       return;
     }
     if (!confirmWorldReplacement()) {
       setWorldSeed((current) => ({ ...current, input: String(seed) }));
-      setStatus("Ersetzen der Minenwelt abgebrochen.");
+      setStatus(text.replaceCancelled);
       return;
     }
-    replaceWorld(parsed, "Minenwelt mit eingegebenem Seed bereit.");
+    replaceWorld(parsed, text.seedWorldReady);
   }
 
   async function copySeed() {
     await navigator.clipboard.writeText(String(seed));
-    setStatus("Seed in die Zwischenablage kopiert.");
+    setStatus(text.seedCopied);
   }
 
   function startCascade(position: Position, activeSafeStart: Position) {
@@ -485,10 +684,10 @@ export function GameBoard() {
     const didUnlock = reconcileLockedSectors(nextRevealed, activeSafeStart);
     setStatus(
       didUnlock
-        ? "Sektor automatisch freigeschaltet: 6/6"
+        ? text.statusUnlocked
         : queue.length > 0
-          ? `Kaskade in Batches aufgedeckt — ${queue.length} Zellen warten.`
-          : "Kaskade vollständig aufgedeckt.",
+          ? text.cascadeWaiting(queue.length)
+          : text.cascadeComplete,
     );
     return didUnlock;
   }
@@ -523,8 +722,8 @@ export function GameBoard() {
       );
       setStatus(
         didUnlock
-          ? "Sektor automatisch freigeschaltet: 6/6"
-          : `Minentreffer — Sektor ${cellSector.x}, ${cellSector.y} gesperrt.`,
+          ? text.statusUnlocked
+          : text.statusLocked(cellSector.x, cellSector.y),
       );
       return;
     }
@@ -539,8 +738,8 @@ export function GameBoard() {
         if (!didUnlock) {
           setStatus(
             !safeStart
-              ? "Erste Zelle sicher aufgedeckt."
-              : "Kaskade gestartet.",
+              ? text.statusFirst
+              : text.statusCascade,
           );
         }
       } else {
@@ -571,8 +770,8 @@ export function GameBoard() {
         );
         setStatus(
           didUnlock
-            ? "Sektor automatisch freigeschaltet: 6/6"
-            : "Zelle aufgedeckt — bestehende Kaskade wartet auf Fortsetzung.",
+            ? text.statusUnlocked
+            : text.existingCascadeWaiting,
         );
       }
     } else {
@@ -582,10 +781,10 @@ export function GameBoard() {
       );
       setStatus(
         didUnlock
-          ? "Sektor automatisch freigeschaltet: 6/6"
+          ? text.statusUnlocked
           : !safeStart
-            ? "Erste Zelle sicher aufgedeckt."
-            : `${neighborCount} Nachbarminen aufgedeckt.`,
+            ? text.statusFirst
+            : text.neighborsOpened(neighborCount),
       );
     }
   }
@@ -608,8 +807,8 @@ export function GameBoard() {
     });
     setStatus(
       wasFlagged
-        ? `Markierung von Zelle ${cellName(position)} entfernt.`
-        : `Zelle ${cellName(position)} markiert.`,
+        ? text.flagRemoved(cellName(position))
+        : text.flagMarked(cellName(position)),
     );
   }
 
@@ -797,52 +996,87 @@ export function GameBoard() {
     : (lockedSectorProgress.get(currentSectorKey) ?? 0);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-6 sm:px-8 sm:py-10">
+    <main
+      data-hydrated={isHydrated ? "true" : "false"}
+      className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-6 sm:px-8 sm:py-10"
+    >
       <header className="flex items-center justify-between border-b border-white/10 pb-5">
         <Link
-          aria-label="Sweepless Startseite"
-          className="flex items-center gap-3 text-white"
+          aria-label={language === "de" ? "Sweepless Startseite" : "Sweepless home"}
+          className="flex items-center gap-3"
           href="/"
         >
           <span className="flex size-10 items-center justify-center rounded-xl bg-emerald-300 text-slate-950">
             <ShieldCheck aria-hidden="true" size={21} strokeWidth={2.5} />
           </span>
-          <span className="text-xl font-bold tracking-tight">Sweepless</span>
+          <span className="text-xl font-bold tracking-tight text-foreground">Sweepless</span>
         </Link>
-        <span className="rounded-full border border-emerald-300/20 bg-emerald-300/10 px-3 py-1.5 text-xs font-semibold tracking-wide text-emerald-200">
-          ENDLOSE MINENWELT
-        </span>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Button
+              aria-label={`${text.language}: ${language === "de" ? text.german : text.english}`}
+              onPointerDown={() => {
+                const nextLanguage = language === "de" ? "en" : "de";
+                document.documentElement.lang = nextLanguage;
+                window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLanguage);
+              }}
+              onClick={() => {
+                const nextLanguage = language === "de" ? "en" : "de";
+                setLanguage(nextLanguage);
+                document.documentElement.lang = nextLanguage;
+                window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLanguage);
+              }}
+              size="sm"
+              variant="secondary"
+            >
+              {language === "de" ? "DE" : "EN"}
+            </Button>
+          </div>
+          <Button
+            aria-label={`${text.theme}: ${theme === "dark" ? text.dark : text.light}`}
+            onClick={() => {
+              const nextTheme = theme === "dark" ? "light" : "dark";
+              setTheme(nextTheme);
+              document.documentElement.dataset.theme = nextTheme;
+              window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+            }}
+            size="sm"
+            variant="secondary"
+          >
+            {theme === "dark" ? text.dark : text.light}
+          </Button>
+        </div>
       </header>
 
       <section className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center pt-10 text-center sm:pt-14">
         <p className="mb-3 text-xs font-bold uppercase tracking-[0.24em] text-emerald-300">
-          Dein Abenteuer beginnt hier
+          {text.adventure}
         </p>
-        <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
-          Der erste Schritt ist sicher.
+        <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          {text.heading}
         </h1>
         <p className="mt-3 max-w-md text-sm leading-6 text-slate-400 sm:text-base">
-          Decke ein Feld auf und erkunde eine immer weiter wachsende Minenwelt.
-          Dein erster Zug kann keine Mine treffen.
+          {text.intro}
         </p>
 
         <div className="mt-8 w-full rounded-2xl border border-white/10 bg-card/90 px-4 py-3 text-left sm:px-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-                Sektor
+                {text.sector}
               </p>
               <p className="mt-1 text-sm font-semibold text-slate-200">
                 <span aria-label="Sektorposition">
                   {sector.x}, {sector.y}
                 </span>
                 <span className="mx-2 text-slate-600">·</span>
-                10 × 10 Zellen
+                {text.sectorCells}
               </p>
             </div>
             <Button
-              aria-label="Neue Minenwelt"
+              aria-label={text.newWorld}
               className="shrink-0"
+              disabled={!isHydrated}
               onClick={startNewWorld}
               size="icon"
               variant="secondary"
@@ -857,6 +1091,7 @@ export function GameBoard() {
               <input
                 id="seed"
                 className="h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-slate-200 outline-none focus:border-emerald-300"
+                disabled={!isHydrated}
                 inputMode="numeric"
                 onChange={(event) =>
                   setWorldSeed((current) => ({
@@ -868,7 +1103,8 @@ export function GameBoard() {
               />
             </label>
             <Button
-              aria-label="Seed übernehmen"
+              aria-label={text.applySeed}
+              disabled={!isHydrated}
               onClick={applySeed}
               size="sm"
               variant="secondary"
@@ -876,7 +1112,8 @@ export function GameBoard() {
               Laden
             </Button>
             <Button
-              aria-label="Seed kopieren"
+              aria-label={text.copySeed}
+              disabled={!isHydrated}
               onClick={copySeed}
               size="icon"
               variant="secondary"
@@ -886,42 +1123,42 @@ export function GameBoard() {
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-[40px_40px_40px] grid-rows-[40px_40px_40px] gap-1" aria-label="Sektor-Navigation">
+        <div className="mt-3 grid grid-cols-[40px_40px_40px] grid-rows-[40px_40px_40px] gap-1" aria-label={text.sectorNavigation}>
           <span />
-          <Button aria-label="Sektor nach Norden" onClick={() => moveSector(0, -1)} size="icon" variant="secondary">
+          <Button aria-label={text.north} onClick={() => moveSector(0, -1)} size="icon" variant="secondary">
             <ChevronUp aria-hidden="true" size={17} />
           </Button>
           <span />
-          <Button aria-label="Sektor nach Westen" onClick={() => moveSector(-1, 0)} size="icon" variant="secondary">
+          <Button aria-label={text.west} onClick={() => moveSector(-1, 0)} size="icon" variant="secondary">
             <ChevronLeft aria-hidden="true" size={17} />
           </Button>
-          <span className="flex items-center justify-center text-xs text-slate-500">Sektor</span>
-          <Button aria-label="Sektor nach Osten" onClick={() => moveSector(1, 0)} size="icon" variant="secondary">
+          <span className="flex items-center justify-center text-xs text-slate-500">{text.sector}</span>
+          <Button aria-label={text.east} onClick={() => moveSector(1, 0)} size="icon" variant="secondary">
             <ChevronRight aria-hidden="true" size={17} />
           </Button>
           <span />
-          <Button aria-label="Sektor nach Süden" onClick={() => moveSector(0, 1)} size="icon" variant="secondary">
+          <Button aria-label={text.south} onClick={() => moveSector(0, 1)} size="icon" variant="secondary">
             <ChevronDown aria-hidden="true" size={17} />
           </Button>
           <span />
         </div>
 
         <p className="mt-3 text-xs text-slate-500">
-          Zoom: <span aria-label="Zoomstufe">{Math.round(zoom * 100)} %</span>
+          {text.zoom}: <span aria-label="Zoomstufe">{Math.round(zoom * 100)} %</span>
         </p>
 
         <div
-          aria-label="Erkundungsstatistik"
+          aria-label={language === "de" ? "Erkundungsstatistik" : "Exploration statistics"}
           className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-400"
         >
-          <span>Gelöste Sektoren: {solvedSectors.size}</span>
-          <span>Aufgedeckte Zellen: {revealed.size}</span>
-          <span>Minentreffer: {mineHits}</span>
+          <span>{text.solved}: {solvedSectors.size}</span>
+          <span>{text.revealed}: {revealed.size}</span>
+          <span>{text.hits}: {mineHits}</span>
         </div>
 
         {(currentSectorLocked || currentSectorUnlocked) && (
           <div
-            aria-label="Freischaltfortschritt"
+            aria-label={text.unlockProgress}
             className="mt-3 w-full rounded-xl border border-rose-300/20 bg-rose-300/5 p-3 text-left"
           >
             <p
@@ -930,11 +1167,14 @@ export function GameBoard() {
               }`}
             >
               {currentSectorLocked
-                ? `Sektor gesperrt: ${currentSectorProgress}/6`
-                : "Sektor automatisch freigeschaltet: 6/6"}
+                ? `${language === "de" ? "Sektor gesperrt" : "Sector locked"}: ${currentSectorProgress}/6`
+                : text.statusUnlocked}
+            </p>
+            <p className="mt-2 text-xs leading-5 text-slate-400">
+              {text.sectorHint}
             </p>
             <div
-              aria-label="Nachbarsektoren"
+              aria-label={text.neighborSectors}
               className="mx-auto mt-2 grid w-fit grid-cols-3 gap-1 text-center text-xs"
             >
               {[-1, 0, 1].flatMap((yOffset) =>
@@ -945,8 +1185,8 @@ export function GameBoard() {
                       <span
                         aria-label={
                           currentSectorLocked
-                            ? "Gesperrter Sektor"
-                            : "Freigeschalteter Sektor"
+                            ? text.lockedSector
+                            : text.freeSector
                         }
                         className={`flex size-10 items-center justify-center rounded border ${
                           currentSectorLocked
@@ -955,7 +1195,7 @@ export function GameBoard() {
                         }`}
                         key="locked"
                       >
-                        {currentSectorLocked ? "Gesperrt" : "Frei"}
+                        {currentSectorLocked ? text.locked : text.free}
                       </span>
                     );
                   }
@@ -967,7 +1207,7 @@ export function GameBoard() {
                   const isSolved = solvedSectors.has(positionKey(neighbor));
                   return (
                     <span
-                      aria-label={`Nachbarsektor ${neighbor.x}, ${neighbor.y}, ${isSolved ? "gelöst" : "ungelöst"}`}
+                      aria-label={`${text.neighborSector} ${neighbor.x}, ${neighbor.y}, ${isSolved ? text.solvedState : text.unsolvedState}`}
                       className={`flex size-10 items-center justify-center rounded border ${
                         isSolved
                           ? "border-emerald-300/40 bg-emerald-300/10 text-emerald-200"
@@ -986,7 +1226,7 @@ export function GameBoard() {
 
         {cascadeQueue.length > 0 && (
           <Button
-            aria-label="Kaskade fortsetzen"
+            aria-label={text.continueCascade}
             className="mt-3"
             onClick={() => {
               if (safeStart) processCascadeBatch(safeStart);
@@ -994,13 +1234,13 @@ export function GameBoard() {
             size="sm"
             variant="secondary"
           >
-            Kaskade fortsetzen
+            {text.continueCascade}
           </Button>
         )}
 
         <div className="mt-4 w-full overflow-hidden rounded-2xl">
           <div
-            aria-label="Minenwelt"
+            aria-label={text.mineWorld}
               className="grid w-full grid-cols-10 gap-1 rounded-2xl border border-white/10 bg-slate-950/60 p-2.5 shadow-2xl shadow-black/30 touch-none select-none cursor-grab sm:gap-1.5 sm:p-4"
             onClickCapture={(event) => {
               if (!didDrag.current && !suppressClick.current) return;
@@ -1045,8 +1285,8 @@ export function GameBoard() {
                   data-world-y={position.y}
                   aria-label={
                     isRevealed
-                      ? `Zelle ${cellName(position)}, ${mine ? "Mine" : `${neighborCount} Nachbarminen`}`
-                      : `Zelle ${cellName(position)}, ${isFlagged ? "markiert, " : ""}verdeckt`
+                      ? `${text.cell} ${cellName(position)}, ${mine ? text.mine : `${neighborCount} ${text.neighborMines}`}`
+                      : `${text.cell} ${cellName(position)}, ${isFlagged ? `${text.marked}, ` : ""}${text.covered}`
                   }
                   aria-pressed={isRevealed || isFlagged}
                   aria-disabled={cellSectorLocked}
@@ -1142,8 +1382,12 @@ export function GameBoard() {
           {status}
         </p>
 
+        <p className="mt-2 text-xs leading-5 text-slate-500">
+          {text.controlHint}
+        </p>
+
         <p className="mt-auto pt-10 text-xs text-slate-600">
-          Eine Zelle, acht Nachbarn — was liegt dahinter?
+          {text.footerTagline}
         </p>
       </section>
     </main>

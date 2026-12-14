@@ -103,6 +103,11 @@ test("a mine hit locks only its sector and preserves sector navigation", async (
 
   await expect(page.locator("p[role=status]")).toContainText("Minentreffer");
   await expect(page.getByText("Sektor gesperrt: 0/6")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Ein gesperrter Sektor bleibt gesperrt. Löse sechs seiner acht Nachbarsektoren (6/6), um ihn wieder freizuschalten.",
+    ),
+  ).toBeVisible();
   await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
     "Minentreffer: 1",
   );
@@ -558,4 +563,60 @@ test("replacing an active world requires confirmation", async ({ page }) => {
     "aria-pressed",
     "false",
   );
+});
+
+test("language and theme can be changed and persist", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    window.localStorage.removeItem("sweepless-language");
+    window.localStorage.removeItem("sweepless-theme");
+  });
+  await page.reload();
+  await expect(page.getByRole("main")).toHaveAttribute("data-hydrated", "true");
+
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(
+    page.getByRole("button", { name: "Sprache: Deutsch" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Sprache: Deutsch" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(
+    page.getByRole("heading", { name: "The first step is safe." }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Theme: Dark" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Theme: Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.getByRole("button", { name: "Theme: Light" })).toBeVisible();
+  expect(
+    await page.evaluate(() => ({
+      language: window.localStorage.getItem("sweepless-language"),
+      theme: window.localStorage.getItem("sweepless-theme"),
+    })),
+  ).toEqual({ language: "en", theme: "light" });
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(
+    page.getByRole("heading", { name: "The first step is safe." }),
+  ).toBeVisible();
+});
+
+test("browser language preselects English", async ({ browser }) => {
+  const context = await browser.newContext({ locale: "en-US" });
+  const page = await context.newPage();
+  await page.goto("http://127.0.0.1:3000/");
+
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(
+    page.getByRole("heading", { name: "The first step is safe." }),
+  ).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(
+    page.getByRole("button", { name: "Language: English" }),
+  ).toBeVisible();
+
+  await context.close();
 });
