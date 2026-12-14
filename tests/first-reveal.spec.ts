@@ -507,3 +507,55 @@ test("a touch tap reveals a cell", async ({ page }) => {
     "Erste Zelle sicher aufgedeckt.",
   );
 });
+
+test("reload restores the saved seed, progress, and sector", async ({ page }) => {
+  await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("123456");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  await page.getByRole("button", { name: /^Zelle J10,/ }).click();
+  await page.getByRole("button", { name: "Sektor nach Osten" }).click();
+
+  await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
+  await page.reload();
+
+  await expect(seedInput).toHaveValue("123456");
+  await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
+  await page.getByRole("button", { name: "Sektor nach Westen" }).click();
+  await expect(page.getByRole("button", { name: /^Zelle J10,/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("replacing an active world requires confirmation", async ({ page }) => {
+  await page.goto("/");
+
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("4");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  await page.getByRole("button", { name: /^Zelle A1,/ }).click();
+  await expect(page.getByRole("button", { name: /^Zelle A1,/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  await seedInput.fill("123456");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  await expect(seedInput).toHaveValue("4");
+  await expect(page.getByRole("button", { name: /^Zelle A1,/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  await seedInput.fill("123456");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  await expect(seedInput).toHaveValue("123456");
+  await expect(page.getByRole("button", { name: /^Zelle A1,/ })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});

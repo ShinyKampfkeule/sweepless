@@ -33,6 +33,7 @@ const COLUMNS = "ABCDEFGHIJ";
 const MIN_ZOOM = 0.7;
 const MAX_ZOOM = 1.5;
 const CASCADE_BATCH_SIZE = 40;
+const WORLD_STORAGE_KEY = "sweepless.world.v1";
 const SECTOR_NEIGHBOR_OFFSETS = [-1, 0, 1].flatMap((yOffset) =>
   [-1, 0, 1]
     .filter((xOffset) => xOffset !== 0 || yOffset !== 0)
@@ -109,6 +110,23 @@ function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
 }
 
+function isPosition(value: unknown): value is Position {
+  if (!value || typeof value !== "object") return false;
+  const position = value as Partial<Position>;
+  return (
+    typeof position.x === "number" &&
+    Number.isInteger(position.x) &&
+    typeof position.y === "number" &&
+    Number.isInteger(position.y)
+  );
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
 function pointDistance(first: PointerPoint, second: PointerPoint): number {
   return Math.hypot(first.x - second.x, first.y - second.y);
 }
@@ -136,6 +154,7 @@ export function GameBoard() {
   const [sector, setSector] = useState<Position>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [status, setStatus] = useState("Wähle ein Feld — dein erster Zug ist sicher.");
+  const [isHydrated, setIsHydrated] = useState(false);
   const pendingFocus = useRef<Position | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const pointerPositions = useRef(new Map<number, PointerPoint>());
@@ -241,8 +260,128 @@ export function GameBoard() {
     };
   }, []);
 
-  function startNewWorld() {
-    const nextSeed = globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(WORLD_STORAGE_KEY);
+      if (stored) {
+        const saved = JSON.parse(stored) as {
+          seed?: unknown;
+          safeStart?: Position | null;
+          revealed?: string[];
+          flagged?: string[];
+          lockedSectors?: string[];
+          unlockedSectors?: string[];
+          mineHits?: unknown;
+          sector?: Position;
+          zoom?: unknown;
+          status?: unknown;
+          cascadeQueue?: Position[];
+        };
+        if (
+          typeof saved.seed === "number" &&
+          Number.isInteger(saved.seed) &&
+          saved.seed >= 0 &&
+          saved.seed <= 0xffffffff
+        ) {
+          setWorldSeed({ seed: saved.seed, input: String(saved.seed) });
+          setSafeStart(isPosition(saved.safeStart) ? saved.safeStart : null);
+          const revealedKeys = stringArray(saved.revealed);
+          setRevealed(new Set(revealedKeys));
+          setFlagged(new Set(stringArray(saved.flagged)));
+          setLockedSectors(new Set(stringArray(saved.lockedSectors)));
+          setUnlockedSectors(new Set(stringArray(saved.unlockedSectors)));
+          setMineHits(
+            typeof saved.mineHits === "number" && saved.mineHits >= 0
+              ? saved.mineHits
+              : 0,
+          );
+          if (isPosition(saved.sector)) {
+            setSector(saved.sector);
+          }
+          if (
+            typeof saved.zoom === "number" &&
+            saved.zoom >= MIN_ZOOM &&
+            saved.zoom <= MAX_ZOOM
+          ) {
+            setZoom(saved.zoom);
+          }
+          if (typeof saved.status === "string") setStatus(saved.status);
+          const queue = Array.isArray(saved.cascadeQueue)
+            ? saved.cascadeQueue.filter(isPosition)
+            : [];
+          cascadeQueueRef.current = queue;
+          cascadeSeenRef.current = new Set(revealedKeys);
+          setCascadeQueue(queue);
+        }
+      }
+    } catch {
+      window.localStorage.removeItem(WORLD_STORAGE_KEY);
+    } finally {
+      setIsHydrated(true);
+    }
+  }, []);
+
+  /* eslint-enable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    window.localStorage.setItem(
+      WORLD_STORAGE_KEY,
+      JSON.stringify({
+        seed,
+        safeStart,
+        revealed: [...revealed],
+        flagged: [...flagged],
+        lockedSectors: [...lockedSectors],
+        unlockedSectors: [...unlockedSectors],
+        mineHits,
+        sector,
+        zoom,
+        status,
+        cascadeQueue,
+      }),
+    );
+  }, [
+    isHydrated,
+    seed,
+    safeStart,
+    revealed,
+    flagged,
+    lockedSectors,
+    unlockedSectors,
+    mineHits,
+    sector,
+    zoom,
+    status,
+    cascadeQueue,
+  ]);
+
+  function worldHasProgress() {
+    return (
+      safeStart !== null ||
+      revealed.size > 0 ||
+      flagged.size > 0 ||
+      lockedSectors.size > 0 ||
+      mineHits > 0 ||
+      sector.x !== 0 ||
+      sector.y !== 0
+    );
+  }
+
+  function confirmWorldReplacement() {
+    return (
+      !worldHasProgress() ||
+      window.confirm(
+        "Die neue Minenwelt ersetzt den aktiven lokalen Spielstand. Wirklich fortfahren?",
+      )
+    );
+  }
+
+  function replaceWorld(
+    nextSeed: number,
+    nextStatus: string,
+  ) {
     setWorldSeed({ seed: nextSeed, input: String(nextSeed) });
     setSafeStart(null);
     setRevealed(new Set());
@@ -254,7 +393,20 @@ export function GameBoard() {
     cascadeSeenRef.current = new Set();
     setCascadeQueue([]);
     setSector({ x: 0, y: 0 });
-    setStatus("Neue Minenwelt bereit. Dein erster Zug ist sicher.");
+    setZoom(1);
+    setStatus(nextStatus);
+  }
+
+  function startNewWorld() {
+    if (!confirmWorldReplacement()) {
+      setStatus("Ersetzen der Minenwelt abgebrochen.");
+      return;
+    }
+    const nextSeed = globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
+    replaceWorld(
+      nextSeed,
+      "Neue Minenwelt bereit. Dein erster Zug ist sicher.",
+    );
   }
 
   function applySeed() {
@@ -263,18 +415,12 @@ export function GameBoard() {
       setStatus("Ungültiger Seed. Verwende eine Zahl von 0 bis 4294967295.");
       return;
     }
-    setWorldSeed({ seed: parsed, input: String(parsed) });
-    setSafeStart(null);
-    setRevealed(new Set());
-    setFlagged(new Set());
-    setLockedSectors(new Set());
-    setUnlockedSectors(new Set());
-    setMineHits(0);
-    cascadeQueueRef.current = [];
-    cascadeSeenRef.current = new Set();
-    setCascadeQueue([]);
-    setSector({ x: 0, y: 0 });
-    setStatus("Minenwelt mit eingegebenem Seed bereit.");
+    if (!confirmWorldReplacement()) {
+      setWorldSeed((current) => ({ ...current, input: String(seed) }));
+      setStatus("Ersetzen der Minenwelt abgebrochen.");
+      return;
+    }
+    replaceWorld(parsed, "Minenwelt mit eingegebenem Seed bereit.");
   }
 
   async function copySeed() {
