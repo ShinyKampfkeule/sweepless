@@ -8,10 +8,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   Copy,
   RotateCcw,
   ShieldCheck,
@@ -277,6 +273,7 @@ function clampZoom(value: number): number {
 function isPosition(value: unknown): value is Position {
   if (!value || typeof value !== "object") return false;
   const position = value as Partial<Position>;
+  /* eslint-disable react-hooks/refs */
   return (
     typeof position.x === "number" &&
     Number.isInteger(position.x) &&
@@ -913,9 +910,9 @@ export function GameBoard() {
         const deltaY = event.clientY - start.point.y;
         const threshold = Math.max(40, bounds.width * 0.2);
         const xOffset =
-          Math.trunc(Math.abs(deltaX) / threshold) * (deltaX < 0 ? 1 : -1);
+          Math.abs(deltaX) > threshold ? (deltaX < 0 ? 1 : -1) : 0;
         const yOffset =
-          Math.trunc(Math.abs(deltaY) / threshold) * (deltaY < 0 ? 1 : -1);
+          Math.abs(deltaY) > threshold ? (deltaY < 0 ? 1 : -1) : 0;
         if (xOffset !== 0 || yOffset !== 0) {
           setSector({
             x: start.sector.x + xOffset,
@@ -959,13 +956,6 @@ export function GameBoard() {
     return `${COLUMNS[column]}${row + 1}`;
   }
 
-  function moveSector(xOffset: number, yOffset: number) {
-    setSector((current) => ({
-      x: current.x + xOffset,
-      y: current.y + yOffset,
-    }));
-  }
-
   function navigateCell(position: Position, xOffset: number, yOffset: number) {
     const nextPosition = {
       x: position.x + xOffset,
@@ -979,13 +969,19 @@ export function GameBoard() {
       `[data-world-x="${nextPosition.x}"][data-world-y="${nextPosition.y}"]`,
     );
 
+    if (
+      nextSector.x !== sector.x ||
+      nextSector.y !== sector.y
+    ) {
+      pendingFocus.current = nextPosition;
+      setSector(nextSector);
+      return;
+    }
+
     if (nextCell) {
       nextCell.focus();
       return;
     }
-
-    pendingFocus.current = nextPosition;
-    setSector(nextSector);
   }
 
   const currentSectorKey = positionKey(sector);
@@ -1123,26 +1119,6 @@ export function GameBoard() {
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-[40px_40px_40px] grid-rows-[40px_40px_40px] gap-1" aria-label={text.sectorNavigation}>
-          <span />
-          <Button aria-label={text.north} onClick={() => moveSector(0, -1)} size="icon" variant="secondary">
-            <ChevronUp aria-hidden="true" size={17} />
-          </Button>
-          <span />
-          <Button aria-label={text.west} onClick={() => moveSector(-1, 0)} size="icon" variant="secondary">
-            <ChevronLeft aria-hidden="true" size={17} />
-          </Button>
-          <span className="flex items-center justify-center text-xs text-slate-500">{text.sector}</span>
-          <Button aria-label={text.east} onClick={() => moveSector(1, 0)} size="icon" variant="secondary">
-            <ChevronRight aria-hidden="true" size={17} />
-          </Button>
-          <span />
-          <Button aria-label={text.south} onClick={() => moveSector(0, 1)} size="icon" variant="secondary">
-            <ChevronDown aria-hidden="true" size={17} />
-          </Button>
-          <span />
-        </div>
-
         <p className="mt-3 text-xs text-slate-500">
           {text.zoom}: <span aria-label="Zoomstufe">{Math.round(zoom * 100)} %</span>
         </p>
@@ -1241,7 +1217,7 @@ export function GameBoard() {
         <div className="mt-4 w-full overflow-hidden rounded-2xl">
           <div
             aria-label={text.mineWorld}
-              className="grid w-full grid-cols-10 gap-1 rounded-2xl border border-white/10 bg-slate-950/60 p-2.5 shadow-2xl shadow-black/30 touch-none select-none cursor-grab sm:gap-1.5 sm:p-4"
+            className="grid w-full grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-slate-950/60 p-1.5 shadow-2xl shadow-black/30 touch-none select-none cursor-grab sm:gap-1.5 sm:p-2"
             onClickCapture={(event) => {
               if (!didDrag.current && !suppressClick.current) return;
               event.preventDefault();
@@ -1260,117 +1236,138 @@ export function GameBoard() {
               transformOrigin: "center center",
             }}
           >
-            {Array.from({ length: CELL_COUNT }, (_, index) => {
-              const localX = index % SECTOR_SIZE;
-              const localY = Math.floor(index / SECTOR_SIZE);
-              const position = {
-                x: sector.x * SECTOR_SIZE + localX,
-                y: sector.y * SECTOR_SIZE + localY,
-              };
-              const key = positionKey(position);
-              const isRevealed = revealed.has(key);
-              const isFlagged = flagged.has(key);
-              const cellSector = sectorOfCell(position);
-              const cellSectorLocked = isSectorLocked(cellSector);
-              const mine = isRevealed && isMine(seed, position, safeStart);
-              const neighborCount =
-                isRevealed && !mine
-                  ? countNeighborMines(seed, position, safeStart)
-                  : null;
+            {[-1, 0, 1].flatMap((yOffset) =>
+              [-1, 0, 1].map((xOffset) => {
+                const renderedSector = {
+                  x: sector.x + xOffset,
+                  y: sector.y + yOffset,
+                };
 
-              return (
-                <button
-                  key={index}
-                  data-world-x={position.x}
-                  data-world-y={position.y}
-                  aria-label={
-                    isRevealed
-                      ? `${text.cell} ${cellName(position)}, ${mine ? text.mine : `${neighborCount} ${text.neighborMines}`}`
-                      : `${text.cell} ${cellName(position)}, ${isFlagged ? `${text.marked}, ` : ""}${text.covered}`
-                  }
-                  aria-pressed={isRevealed || isFlagged}
-                  aria-disabled={cellSectorLocked}
-                  className={`flex aspect-square min-w-0 items-center justify-center rounded-md text-xs font-bold transition duration-150 sm:rounded-lg sm:text-sm ${
-                    isRevealed
-                      ? mine
-                        ? "bg-rose-500/20 text-rose-300"
-                        : "bg-slate-800 text-emerald-200"
-                      : isFlagged
-                        ? "border border-amber-300/50 bg-amber-300/10 text-amber-200"
-                        : cellSectorLocked
-                          ? "cursor-not-allowed border border-slate-700/80 bg-slate-800/80 text-slate-500 opacity-60"
-                          : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
-                  }`}
-                  onClick={() => revealCell(position)}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    const touchContextMenu =
-                      "pointerType" in event.nativeEvent &&
-                      event.nativeEvent.pointerType === "touch";
-                    const pendingTouch =
-                      longPressStart.current?.key === key &&
-                      longPressTimer.current !== null;
-                    if (touchContextMenu || pendingTouch) {
-                      if (pendingTouch) {
-                        if (longPressTimer.current) {
-                          window.clearTimeout(longPressTimer.current);
-                        }
-                        longPressTimer.current = null;
-                        longPressTriggered.current = true;
-                        recentLongPress.current = {
-                          key,
-                          timestamp: Date.now(),
-                        };
-                        toggleFlag(position);
-                      } else if (recentLongPress.current?.key === key) {
-                        recentLongPress.current = null;
-                      }
-                      return;
-                    }
+                return (
+                  <div
+                    key={positionKey(renderedSector)}
+                    data-sector-x={renderedSector.x}
+                    data-sector-y={renderedSector.y}
+                    className="grid min-w-0 grid-cols-10 gap-px rounded border border-slate-800/60 p-px"
+                  >
+                    {Array.from({ length: CELL_COUNT }, (_, index) => {
+                      const localX = index % SECTOR_SIZE;
+                      const localY = Math.floor(index / SECTOR_SIZE);
+                      const position = {
+                        x: renderedSector.x * SECTOR_SIZE + localX,
+                        y: renderedSector.y * SECTOR_SIZE + localY,
+                      };
+                      const key = positionKey(position);
+                      const isRevealed = revealed.has(key);
+                      const isFlagged = flagged.has(key);
+                      const cellSector = sectorOfCell(position);
+                      const cellSectorLocked = isSectorLocked(cellSector);
+                      const mine =
+                        isRevealed && isMine(seed, position, safeStart);
+                      const neighborCount =
+                        isRevealed && !mine
+                          ? countNeighborMines(seed, position, safeStart)
+                          : null;
 
-                    const recent = recentLongPress.current;
-                    if (
-                      recent?.key === key &&
-                      Date.now() - recent.timestamp < 1000
-                    ) {
-                      recentLongPress.current = null;
-                      return;
-                    }
-                    toggleFlag(position);
-                  }}
-                  onPointerDown={(event) => handleCellPointerDown(position, event)}
-                  onKeyDown={(event) => {
-                    const movement: Record<string, Position> = {
-                      ArrowDown: { x: 0, y: 1 },
-                      ArrowLeft: { x: -1, y: 0 },
-                      ArrowRight: { x: 1, y: 0 },
-                      ArrowUp: { x: 0, y: -1 },
-                    };
-                    const offset = movement[event.key];
+                      return (
+                        <button
+                          key={index}
+                          data-world-x={position.x}
+                          data-world-y={position.y}
+                          aria-label={
+                            isRevealed
+                              ? `${renderedSector.x === 0 && renderedSector.y === 0 ? "" : `${text.sector} ${renderedSector.x}, ${renderedSector.y}: `}${text.cell} ${cellName(position)}, ${mine ? text.mine : `${neighborCount} ${text.neighborMines}`}`
+                              : `${renderedSector.x === 0 && renderedSector.y === 0 ? "" : `${text.sector} ${renderedSector.x}, ${renderedSector.y}: `}${text.cell} ${cellName(position)}, ${isFlagged ? `${text.marked}, ` : ""}${text.covered}`
+                          }
+                          aria-pressed={isRevealed || isFlagged}
+                          aria-disabled={cellSectorLocked}
+                          className={`flex aspect-square min-w-0 items-center justify-center rounded-[2px] text-[8px] font-bold transition duration-150 sm:text-[10px] ${
+                            isRevealed
+                              ? mine
+                                ? "bg-rose-500/20 text-rose-300"
+                                : "bg-slate-800 text-emerald-200"
+                              : isFlagged
+                                ? "border border-amber-300/50 bg-amber-300/10 text-amber-200"
+                                : cellSectorLocked
+                                  ? "cursor-not-allowed border border-slate-700/80 bg-slate-800/80 text-slate-500 opacity-60"
+                                  : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                          }`}
+                          onClick={() => revealCell(position)}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            const touchContextMenu =
+                              "pointerType" in event.nativeEvent &&
+                              event.nativeEvent.pointerType === "touch";
+                            const pendingTouch =
+                              longPressStart.current?.key === key &&
+                              longPressTimer.current !== null;
+                            if (touchContextMenu || pendingTouch) {
+                              if (pendingTouch) {
+                                if (longPressTimer.current) {
+                                  window.clearTimeout(longPressTimer.current);
+                                }
+                                longPressTimer.current = null;
+                                longPressTriggered.current = true;
+                                recentLongPress.current = {
+                                  key,
+                                  timestamp: Date.now(),
+                                };
+                                toggleFlag(position);
+                              } else if (recentLongPress.current?.key === key) {
+                                recentLongPress.current = null;
+                              }
+                              return;
+                            }
 
-                    if (offset) {
-                      event.preventDefault();
-                      navigateCell(position, offset.x, offset.y);
-                    } else if (
-                      event.key.toLowerCase() === "f" &&
-                      !event.repeat
-                    ) {
-                      event.preventDefault();
-                      toggleFlag(position);
-                    }
-                  }}
-                  type="button"
-                >
-                  {isRevealed
-                    ? mine
-                      ? "✹"
-                      : neighborCount || ""
-                    : isFlagged
-                      ? "⚑"
-                      : ""}
-                </button>
-              );
-            })}
+                            const recent = recentLongPress.current;
+                            if (
+                              recent?.key === key &&
+                              Date.now() - recent.timestamp < 1000
+                            ) {
+                              recentLongPress.current = null;
+                              return;
+                            }
+                            toggleFlag(position);
+                          }}
+                          onPointerDown={(event) =>
+                            handleCellPointerDown(position, event)
+                          }
+                          onKeyDown={(event) => {
+                            const movement: Record<string, Position> = {
+                              ArrowDown: { x: 0, y: 1 },
+                              ArrowLeft: { x: -1, y: 0 },
+                              ArrowRight: { x: 1, y: 0 },
+                              ArrowUp: { x: 0, y: -1 },
+                            };
+                            const offset = movement[event.key];
+
+                            if (offset) {
+                              event.preventDefault();
+                              navigateCell(position, offset.x, offset.y);
+                            } else if (
+                              event.key.toLowerCase() === "f" &&
+                              !event.repeat
+                            ) {
+                              event.preventDefault();
+                              toggleFlag(position);
+                            }
+                          }}
+                          type="button"
+                        >
+                          {isRevealed
+                            ? mine
+                              ? "✹"
+                              : neighborCount || ""
+                            : isFlagged
+                              ? "⚑"
+                              : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              }),
+            )}
           </div>
         </div>
 
@@ -1392,4 +1389,5 @@ export function GameBoard() {
       </section>
     </main>
   );
+  /* eslint-enable react-hooks/refs */
 }

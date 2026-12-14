@@ -1,6 +1,33 @@
 import { expect, test, type Page } from "@playwright/test";
 import { isMine, positionKey, type Position } from "../src/lib/world";
 
+async function panCamera(page: Page, xOffset: number, yOffset: number) {
+  const positionLabel = page.getByLabel("Sektorposition");
+  const [currentX, currentY] = (await positionLabel.innerText())
+    .split(",")
+    .map(Number);
+
+  if (xOffset !== 0) {
+    const edgeX = xOffset > 0
+      ? currentX * 10 + 9
+      : currentX * 10;
+    await page.locator(
+      `[data-world-x="${edgeX}"][data-world-y="${currentY * 10}"]`,
+    ).focus();
+    await page.keyboard.press(xOffset > 0 ? "ArrowRight" : "ArrowLeft");
+  }
+
+  if (yOffset !== 0) {
+    const edgeY = yOffset > 0
+      ? currentY * 10 + 9
+      : currentY * 10;
+    await page.locator(
+      `[data-world-x="${currentX * 10}"][data-world-y="${edgeY}"]`,
+    ).focus();
+    await page.keyboard.press(yOffset > 0 ? "ArrowDown" : "ArrowUp");
+  }
+}
+
 async function navigateToSector(page: Page, target: Position) {
   const positionLabel = page.getByLabel("Sektorposition");
   const [currentX, currentY] = (await positionLabel.innerText())
@@ -8,18 +35,10 @@ async function navigateToSector(page: Page, target: Position) {
     .map(Number);
 
   for (let x = currentX; x !== target.x; x += Math.sign(target.x - x)) {
-    await page
-      .getByRole("button", {
-        name: x < target.x ? "Sektor nach Osten" : "Sektor nach Westen",
-      })
-      .click();
+    await panCamera(page, target.x > x ? 1 : -1, 0);
   }
   for (let y = currentY; y !== target.y; y += Math.sign(target.y - y)) {
-    await page
-      .getByRole("button", {
-        name: y < target.y ? "Sektor nach Süden" : "Sektor nach Norden",
-      })
-      .click();
+    await panCamera(page, 0, target.y > y ? 1 : -1);
   }
 
   await expect(positionLabel).toHaveText(`${target.x}, ${target.y}`);
@@ -65,7 +84,9 @@ test("the first revealed cell in a new world is safe", async ({ page }) => {
   );
   expect(contentWidth).toBeLessThanOrEqual(pageWidth);
 
-  const firstCell = page.locator('[aria-label^="Zelle A1,"]');
+  const firstCell = page.locator(
+    '[data-world-x="0"][data-world-y="0"]',
+  );
   await firstCell.click();
 
   await expect(firstCell).toHaveAttribute("aria-pressed", "true");
@@ -77,6 +98,31 @@ test("the first revealed cell in a new world is safe", async ({ page }) => {
   );
 });
 
+test("the desktop camera displays a 3 by 3 view of neighboring sectors", async ({
+  page,
+}) => {
+  test.skip(
+    test.info().project.name !== "chromium",
+    "The 3 by 3 desktop view is covered by the desktop browser project.",
+  );
+  await page.goto("/");
+
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  await expect(board).toBeVisible();
+  await expect(page.getByLabel("Sektorposition")).toHaveText("0, 0");
+  await expect(page.getByRole("button", { name: "Sektor nach Westen" })).toHaveCount(0);
+
+  await expect(
+    board.locator('[data-world-x="-10"][data-world-y="-10"]'),
+  ).toHaveCount(1);
+  await expect(
+    board.locator('[data-world-x="10"][data-world-y="10"]'),
+  ).toHaveCount(1);
+  await expect(
+    board.locator('[data-world-x="0"][data-world-y="0"]'),
+  ).toHaveCount(1);
+});
+
 test("a mine hit locks only its sector and preserves sector navigation", async ({
   page,
 }) => {
@@ -86,7 +132,7 @@ test("a mine hit locks only its sector and preserves sector navigation", async (
   await seedInput.fill("4");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
   await expect(seedInput).toHaveValue("4");
-  await page.getByRole("button", { name: "Zelle A1, verdeckt" }).click();
+  await page.getByRole("button", { name: "Zelle A1, verdeckt", exact: true }).click();
 
   const safeStart = { x: 0, y: 0 };
   const mine = Array.from({ length: 100 }, (_, index) => ({
@@ -95,10 +141,9 @@ test("a mine hit locks only its sector and preserves sector navigation", async (
   })).find((position: Position) => isMine(4, position, safeStart));
   if (!mine) throw new Error("Expected seed 4 to contain a mine in sector 0, 0.");
 
-  const cellName = `${"ABCDEFGHIJ"[mine.x]}${mine.y + 1}`;
-  const mineCell = page.getByRole("button", {
-    name: `Zelle ${cellName}, verdeckt`,
-  });
+  const mineCell = page.locator(
+    `[data-world-x="${mine.x}"][data-world-y="${mine.y}"]`,
+  );
   await mineCell.click();
 
   await expect(page.locator("p[role=status]")).toContainText("Minentreffer");
@@ -115,10 +160,9 @@ test("a mine hit locks only its sector and preserves sector navigation", async (
   await expect(
     page.getByLabel("Nachbarsektoren").getByLabel(/^Nachbarsektor/),
   ).toHaveCount(8);
-  await expect(lockedBoard.getByRole("button").first()).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  await expect(
+    lockedBoard.locator('button[aria-disabled="true"]').first(),
+  ).toBeVisible();
   const lockedCell = lockedBoard.locator(
     'button[aria-disabled="true"][aria-label*="verdeckt"]',
   ).first();
@@ -128,12 +172,12 @@ test("a mine hit locks only its sector and preserves sector navigation", async (
   await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
   await lockedCell.dispatchEvent("click");
   await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
-  await page.getByRole("button", { name: "Sektor nach Osten" }).click();
+  await panCamera(page, 1, 0);
   await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
   await expect(
     page.getByRole("group", { name: "Minenwelt" }).getByRole("button").first(),
   ).not.toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("button", { name: "Sektor nach Westen" }).click();
+  await panCamera(page, -1, 0);
   await expect(page.getByLabel("Sektorposition")).toHaveText("0, 0");
 });
 
@@ -145,7 +189,7 @@ test("six solved neighbor sectors unlock the sector", async ({ page }) => {
   await seedInput.fill("4");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
   await expect(seedInput).toHaveValue("4");
-  await page.getByRole("button", { name: "Zelle A1, verdeckt" }).click();
+  await page.getByRole("button", { name: "Zelle A1, verdeckt", exact: true }).click();
 
   const safeStart = { x: 0, y: 0 };
   let flaggedPosition: Position | undefined;
@@ -176,11 +220,9 @@ test("six solved neighbor sectors unlock the sector", async ({ page }) => {
     y: Math.floor(index / 10),
   })).find((position: Position) => isMine(4, position, safeStart));
   if (!mine) throw new Error("Expected seed 4 to contain a mine in sector 0, 0.");
-  await page
-    .getByRole("button", {
-      name: `Zelle ${"ABCDEFGHIJ"[mine.x]}${mine.y + 1}, verdeckt`,
-    })
-    .click();
+  await page.locator(
+    `[data-world-x="${mine.x}"][data-world-y="${mine.y}"]`,
+  ).click();
 
   const neighbors = [
     { x: 1, y: 0 },
@@ -215,7 +257,7 @@ test("six solved neighbor sectors unlock the sector", async ({ page }) => {
   ).toBeVisible();
   await navigateToSector(page, { x: 0, y: 0 });
   await expect(
-    page.getByRole("button", { name: "Zelle A1, 0 Nachbarminen" }),
+    page.getByRole("button", { name: "Zelle A1, 0 Nachbarminen", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
     page.locator(
@@ -243,11 +285,9 @@ test("six solved neighbor sectors unlock the sector", async ({ page }) => {
       positionKey(position) !== positionKey(mine),
   );
   if (!nextMine) throw new Error("Expected a second mine in sector 0, 0.");
-  await page
-    .getByRole("button", {
-      name: `Zelle ${"ABCDEFGHIJ"[nextMine.x]}${nextMine.y + 1}, verdeckt`,
-    })
-    .click();
+  await page.locator(
+    `[data-world-x="${nextMine.x}"][data-world-y="${nextMine.y}"]`,
+  ).click();
   await expect(page.locator("p[role=status]")).toHaveText(
     "Sektor automatisch freigeschaltet: 6/6",
   );
@@ -292,7 +332,7 @@ test("an empty cell starts a batched cross-sector cascade", async ({ page }) => 
     await continueButton.click();
   }
 
-  await page.getByRole("button", { name: "Sektor nach Osten" }).click();
+  await panCamera(page, 1, 0);
   await expect(
     page.getByRole("button", { name: /^Zelle A1,/ }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -312,14 +352,14 @@ test("a loaded seed is repeatable across a sector boundary", async ({ page }) =>
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
 
   await page.getByRole("button", { name: /^Zelle J10,/ }).click();
-  await page.getByRole("button", { name: "Sektor nach Osten" }).click();
+  await panCamera(page, 1, 0);
   await page.getByRole("button", { name: /^Zelle A1,/ }).click();
 
   await expect(page.getByRole("button", { name: /^Zelle A1,/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await page.getByRole("button", { name: "Sektor nach Westen" }).click();
+  await panCamera(page, -1, 0);
   await expect(page.getByRole("button", { name: /^Zelle J10,/ })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -339,7 +379,7 @@ test("a loaded seed is repeatable across a sector boundary", async ({ page }) =>
 test("a cell can be marked with the right mouse button", async ({ page }) => {
   await page.goto("/");
 
-  const cell = page.getByRole("button", { name: /^Zelle B1,/ });
+  const cell = page.locator('[data-world-x="1"][data-world-y="0"]');
   await cell.click({ button: "right" });
 
   await expect(cell).toHaveAccessibleName("Zelle B1, markiert, verdeckt");
@@ -355,31 +395,31 @@ test("keyboard users can reveal, navigate, and mark cells", async ({ page }) => 
   await seedInput.fill("2");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
 
-  const firstCell = page.getByRole("button", { name: /^Zelle A1,/ });
+  const firstCell = page.locator('[data-world-x="0"][data-world-y="0"]');
   await firstCell.focus();
   await page.keyboard.press("Enter");
   await expect(firstCell).toHaveAttribute("aria-pressed", "true");
 
-  const nextCell = page.getByRole("button", { name: "Zelle B1, verdeckt" });
+  const nextCell = page.locator('[data-world-x="1"][data-world-y="0"]');
   await page.keyboard.press("ArrowRight");
   await expect(nextCell).toBeFocused();
   await page.keyboard.press("f");
 
   await expect(
-    page.getByRole("button", { name: "Zelle B1, markiert, verdeckt" }),
+    page.getByRole("button", { name: "Zelle B1, markiert, verdeckt", exact: true }),
   ).toBeVisible();
 });
 
 test("keyboard navigation continues across a sector boundary", async ({ page }) => {
   await page.goto("/");
 
-  const lastCell = page.getByRole("button", { name: "Zelle J1, verdeckt" });
+  const lastCell = page.locator('[data-world-x="9"][data-world-y="0"]');
   await lastCell.focus();
   await page.keyboard.press("ArrowRight");
 
   await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
   await expect(
-    page.getByRole("button", { name: "Zelle A1, verdeckt" }),
+    page.locator('[data-world-x="10"][data-world-y="0"]'),
   ).toBeFocused();
 });
 
@@ -408,7 +448,7 @@ test("a long touch marks a cell and a pinch zooms the world", async ({ page }) =
   await page.goto("/");
 
   const board = page.getByRole("group", { name: "Minenwelt" });
-  const cell = page.getByRole("button", { name: "Zelle B1, verdeckt" });
+  const cell = page.locator('[data-world-x="1"][data-world-y="0"]');
   await cell.dispatchEvent("pointerdown", {
     bubbles: true,
     button: 0,
@@ -432,7 +472,7 @@ test("a long touch marks a cell and a pinch zooms the world", async ({ page }) =
     pointerType: "touch",
   });
   await expect(
-    page.getByRole("button", { name: "Zelle B1, markiert, verdeckt" }),
+    page.getByRole("button", { name: "Zelle B1, markiert, verdeckt", exact: true }),
   ).toBeVisible();
 
   const bounds = await board.boundingBox();
@@ -504,7 +544,7 @@ test("a touch tap reveals a cell", async ({ page }) => {
   await seedInput.fill("2");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
 
-  const firstCell = page.getByRole("button", { name: /^Zelle A1,/ });
+  const firstCell = page.locator('[data-world-x="0"][data-world-y="0"]');
   await firstCell.tap();
 
   await expect(firstCell).toHaveAttribute("aria-pressed", "true");
@@ -520,14 +560,24 @@ test("reload restores the saved seed, progress, and sector", async ({ page }) =>
   await seedInput.fill("123456");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
   await page.getByRole("button", { name: /^Zelle J10,/ }).click();
-  await page.getByRole("button", { name: "Sektor nach Osten" }).click();
+  await panCamera(page, 1, 0);
 
   await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
+  await page.mouse.move(
+    (await page.getByRole("group", { name: "Minenwelt" }).boundingBox())!.x +
+      100,
+    (await page.getByRole("group", { name: "Minenwelt" }).boundingBox())!.y +
+      40,
+  );
+  await page.mouse.wheel(0, -100);
+  await expect(page.getByLabel("Zoomstufe")).not.toHaveText("100 %");
+  const savedZoom = await page.getByLabel("Zoomstufe").textContent();
   await page.reload();
 
   await expect(seedInput).toHaveValue("123456");
   await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
-  await page.getByRole("button", { name: "Sektor nach Westen" }).click();
+  await expect(page.getByLabel("Zoomstufe")).toHaveText(savedZoom ?? "");
+  await panCamera(page, -1, 0);
   await expect(page.getByRole("button", { name: /^Zelle J10,/ })).toHaveAttribute(
     "aria-pressed",
     "true",
