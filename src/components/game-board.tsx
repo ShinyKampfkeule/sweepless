@@ -910,9 +910,11 @@ export function GameBoard() {
         const deltaY = event.clientY - start.point.y;
         const threshold = Math.max(40, bounds.width * 0.2);
         const xOffset =
-          Math.abs(deltaX) > threshold ? (deltaX < 0 ? 1 : -1) : 0;
+          Math.trunc(Math.abs(deltaX) / threshold) *
+          (deltaX < 0 ? 1 : -1);
         const yOffset =
-          Math.abs(deltaY) > threshold ? (deltaY < 0 ? 1 : -1) : 0;
+          Math.trunc(Math.abs(deltaY) / threshold) *
+          (deltaY < 0 ? 1 : -1);
         if (xOffset !== 0 || yOffset !== 0) {
           setSector({
             x: start.sector.x + xOffset,
