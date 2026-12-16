@@ -711,6 +711,130 @@ test("a long touch marks a cell and a pinch zooms the world", async ({ page }) =
   await expect(page.getByLabel("Zoomstufe")).toHaveText("160 %");
 });
 
+test("a touch pinch keeps the world point under its center stable", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
+
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  const cell = page.locator('[data-world-x="2"][data-world-y="4"]');
+  const initialCellBounds = await cell.boundingBox();
+  expect(initialCellBounds).not.toBeNull();
+  const anchorX = initialCellBounds!.x + initialCellBounds!.width / 2;
+  const anchorY = initialCellBounds!.y + initialCellBounds!.height / 2;
+
+  await board.dispatchEvent("pointerdown", {
+    bubbles: true,
+    button: 0,
+    clientX: anchorX - 50,
+    clientY: anchorY,
+    pointerId: 1,
+    pointerType: "touch",
+  });
+  await board.dispatchEvent("pointerdown", {
+    bubbles: true,
+    button: 0,
+    clientX: anchorX + 50,
+    clientY: anchorY,
+    pointerId: 2,
+    pointerType: "touch",
+  });
+  await board.dispatchEvent("pointermove", {
+    bubbles: true,
+    button: 0,
+    clientX: anchorX - 80,
+    clientY: anchorY,
+    pointerId: 1,
+    pointerType: "touch",
+  });
+  await board.dispatchEvent("pointermove", {
+    bubbles: true,
+    button: 0,
+    clientX: anchorX + 80,
+    clientY: anchorY,
+    pointerId: 2,
+    pointerType: "touch",
+  });
+
+  await expect(page.getByLabel("Zoomstufe")).toHaveText("160 %");
+  await expect.poll(async () => {
+    const bounds = await cell.boundingBox();
+    return bounds
+      ? Math.abs(
+          bounds.x +
+            bounds.width / 2 -
+            (initialCellBounds!.x + initialCellBounds!.width / 2),
+        )
+      : Number.POSITIVE_INFINITY;
+  }).toBeLessThan(2);
+  await expect.poll(async () => {
+    const bounds = await cell.boundingBox();
+    return bounds
+      ? Math.abs(
+          bounds.y +
+            bounds.height / 2 -
+            (initialCellBounds!.y + initialCellBounds!.height / 2),
+        )
+      : Number.POSITIVE_INFINITY;
+  }).toBeLessThan(2);
+});
+
+test("touch-dragging pans the world without revealing or marking a cell", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
+
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  const cell = page.locator('[data-world-x="1"][data-world-y="0"]');
+  const initialBounds = await cell.boundingBox();
+  expect(initialBounds).not.toBeNull();
+  const startX = initialBounds!.x + initialBounds!.width / 2;
+  const startY = initialBounds!.y + initialBounds!.height / 2;
+
+  await cell.dispatchEvent("pointerdown", {
+    bubbles: true,
+    button: 0,
+    clientX: startX,
+    clientY: startY,
+    pointerId: 7,
+    pointerType: "touch",
+  });
+  await board.dispatchEvent("pointermove", {
+    bubbles: true,
+    button: 0,
+    clientX: startX + 20,
+    clientY: startY + 10,
+    pointerId: 7,
+    pointerType: "touch",
+  });
+
+  await expect.poll(async () => {
+    const movedBounds = await cell.boundingBox();
+    return movedBounds?.x ?? initialBounds!.x;
+  }).not.toBe(initialBounds!.x);
+
+  await board.evaluate((element, { pointerId, clientX, clientY }) => {
+    element.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        button: 0,
+        clientX,
+        clientY,
+        pointerId,
+        pointerType: "touch",
+      }),
+    );
+    document
+      .querySelector<HTMLButtonElement>('[data-world-x="1"][data-world-y="0"]')
+      ?.click();
+  }, { pointerId: 7, clientX: startX + 20, clientY: startY + 10 });
+
+  await page.waitForTimeout(600);
+  await expect(cell).toHaveAttribute("aria-pressed", "false");
+});
+
 test("a touch tap reveals a cell", async ({ page }) => {
   test.skip(
     !test.info().project.name.startsWith("mobile"),

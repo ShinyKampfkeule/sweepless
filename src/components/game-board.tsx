@@ -398,7 +398,11 @@ export function GameBoard() {
     point: PointerPoint;
     camera: Position;
   } | null>(null);
-  const pinchStart = useRef<{ distance: number; zoom: number } | null>(null);
+  const pinchStart = useRef<{
+    distance: number;
+    zoom: number;
+    anchor: Position;
+  } | null>(null);
   const longPressStart = useRef<{
     pointerId: number;
     point: PointerPoint;
@@ -925,7 +929,23 @@ export function GameBoard() {
       longPressStart.current = null;
       const [first, second] = [...pointerPositions.current.values()];
       const distance = pointDistance(first, second);
-      pinchStart.current = distance > 0 ? { distance, zoom } : null;
+      if (distance > 0) {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const center = {
+          x: (first.x + second.x) / 2,
+          y: (first.y + second.y) / 2,
+        };
+        pinchStart.current = {
+          distance,
+          zoom,
+          anchor: {
+            x: camera.x + (center.x - (bounds.left + bounds.width / 2)) / cellPitch,
+            y: camera.y + (center.y - (bounds.top + bounds.height / 2)) / cellPitch,
+          },
+        };
+      } else {
+        pinchStart.current = null;
+      }
       didDrag.current = true;
     }
   }
@@ -947,12 +967,25 @@ export function GameBoard() {
 
     if (pointerPositions.current.size >= 2 && pinchStart.current) {
       const [first, second] = [...pointerPositions.current.values()];
-      setZoom(
-        clampZoom(
-          pinchStart.current.zoom *
-            (pointDistance(first, second) / pinchStart.current.distance),
-        ),
+      const center = {
+        x: (first.x + second.x) / 2,
+        y: (first.y + second.y) / 2,
+      };
+      const nextZoom = clampZoom(
+        pinchStart.current.zoom *
+          (pointDistance(first, second) / pinchStart.current.distance),
       );
+      const bounds = event.currentTarget.getBoundingClientRect();
+      const nextCellPitch = GRID_CELL_SIZE * nextZoom + 1;
+      setCamera({
+        x:
+          pinchStart.current.anchor.x -
+          (center.x - (bounds.left + bounds.width / 2)) / nextCellPitch,
+        y:
+          pinchStart.current.anchor.y -
+          (center.y - (bounds.top + bounds.height / 2)) / nextCellPitch,
+      });
+      setZoom(nextZoom);
       didDrag.current = true;
       return;
     }
