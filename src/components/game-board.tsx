@@ -70,7 +70,7 @@ const translations = {
     statusCascade: "Kaskade gestartet.",
     statusLocked: (x: number, y: number) => `Minentreffer — Sektor ${x}, ${y} gesperrt.`,
     statusUnlocked: "Sektor automatisch freigeschaltet: 6/6",
-    controlHint: "Linksklick deckt auf · Rechtsklick markiert · F-Taste markiert",
+    controlHint: "Linksklick deckt auf · Lang-Linksklick oder Touch markiert · Rechtsklick markiert",
     sectorHint: "Ein gesperrter Sektor bleibt gesperrt. Löse sechs seiner acht Nachbarsektoren (6/6), um ihn wieder freizuschalten.",
     unlockProgress: "Freischaltfortschritt",
     neighborSectors: "Nachbarsektoren",
@@ -124,7 +124,7 @@ const translations = {
     statusCascade: "Reveal cascade started.",
     statusLocked: (x: number, y: number) => `Mine hit — sector ${x}, ${y} is locked.`,
     statusUnlocked: "Sector automatically unlocked: 6/6",
-    controlHint: "Left click reveals · right click marks · F key marks",
+    controlHint: "Left click reveals · long left press or touch marks · right click marks",
     sectorHint: "A locked sector stays locked. Solve six of its eight neighboring sectors (6/6) to unlock it again.",
     unlockProgress: "Unlock progress",
     neighborSectors: "Neighbor sectors",
@@ -819,7 +819,9 @@ export function GameBoard() {
     position: Position,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) {
-    if (event.pointerType !== "touch" || event.button !== 0) return;
+    if (event.button !== 0) return;
+    if (revealed.has(positionKey(position))) return;
+    if (isSectorLocked(sectorOfCell(position))) return;
 
     if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
     longPressStart.current = {
@@ -829,14 +831,18 @@ export function GameBoard() {
     };
     longPressTriggered.current = false;
     longPressTimer.current = window.setTimeout(() => {
-      recentLongPress.current = {
-        key: positionKey(position),
-        timestamp: Date.now(),
-      };
+      if (event.pointerType === "touch") {
+        recentLongPress.current = {
+          key: positionKey(position),
+          timestamp: Date.now(),
+        };
+      } else {
+        recentLongPress.current = null;
+      }
       toggleFlag(position);
       longPressTriggered.current = true;
       longPressTimer.current = null;
-    }, 500);
+    }, 550);
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -1133,7 +1139,10 @@ export function GameBoard() {
                             ? "cursor-not-allowed border border-slate-700/80 bg-slate-800/80 text-slate-500 opacity-60"
                             : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                     } ${sectorLines}`}
-                    onClick={() => revealCell(position)}
+                    onClick={() => {
+                      if (suppressClick.current) return;
+                      revealCell(position);
+                    }}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       const touchContextMenu =

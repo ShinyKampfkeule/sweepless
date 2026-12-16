@@ -104,6 +104,113 @@ test("the first revealed cell in a new world is safe", async ({ page }) => {
   );
 });
 
+test("a long left press toggles a covered cell and a short left click reveals it", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByRole("group", { name: "Minenwelt" })).toBeVisible();
+
+  const firstCell = page.locator(
+    '[data-world-x="0"][data-world-y="0"]',
+  );
+  const bounds = await firstCell.boundingBox();
+  expect(bounds).not.toBeNull();
+
+  await page.mouse.move(
+    bounds!.x + bounds!.width / 2,
+    bounds!.y + bounds!.height / 2,
+  );
+  await page.mouse.down();
+  await page.waitForTimeout(650);
+  await page.mouse.up();
+
+  await expect(firstCell).toHaveAttribute("aria-pressed", "true");
+  await expect(firstCell).toHaveAttribute("aria-label", /markiert/);
+
+  await firstCell.click({ button: "right" });
+  await expect(firstCell).toHaveAttribute("aria-pressed", "false");
+  await expect(firstCell).toHaveAttribute("aria-label", /verdeckt/);
+
+  await firstCell.click();
+  await expect(firstCell).toHaveAttribute("aria-pressed", "true");
+  await expect(firstCell).toHaveAttribute("aria-label", /Mine|Nachbarminen/);
+
+  const revealedLabel = await firstCell.getAttribute("aria-label");
+  const revealedBounds = await firstCell.boundingBox();
+  expect(revealedBounds).not.toBeNull();
+  await page.mouse.move(
+    revealedBounds!.x + revealedBounds!.width / 2,
+    revealedBounds!.y + revealedBounds!.height / 2,
+  );
+  await page.mouse.down();
+  await page.waitForTimeout(650);
+  await page.mouse.up();
+  await expect(firstCell).toHaveAttribute("aria-label", revealedLabel!);
+});
+
+test("touch long press toggles a covered cell", async ({ page }) => {
+  await page.goto("/");
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  await expect(board).toBeVisible();
+
+  const firstCell = board.locator(
+    '[data-world-x="0"][data-world-y="0"]',
+  );
+  await expect(firstCell).toBeVisible();
+  const bounds = await firstCell.boundingBox();
+  expect(bounds).not.toBeNull();
+
+  const session = await page.context().newCDPSession(page);
+  const touchX = bounds!.x + bounds!.width / 2;
+  const touchY = bounds!.y + bounds!.height / 2;
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: touchX, y: touchY }],
+  });
+  await page.waitForTimeout(650);
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await session.detach();
+
+  await expect(firstCell).toHaveAttribute("aria-label", /markiert/);
+});
+
+test("pointer movement cancels a left long press and pans instead", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  await expect(board).toBeVisible();
+
+  const firstCell = board.locator(
+    '[data-world-x="0"][data-world-y="0"]',
+  );
+  await expect(firstCell).toBeVisible();
+  const bounds = await firstCell.boundingBox();
+  expect(bounds).not.toBeNull();
+  const startX = bounds!.x + bounds!.width / 2;
+  const startY = bounds!.y + bounds!.height / 2;
+  const initialCenterX = startX;
+
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 60, startY + 20);
+  await page.waitForTimeout(650);
+  await page.mouse.up();
+
+  await expect(firstCell).toHaveAttribute("aria-label", /verdeckt/);
+  await expect(firstCell).not.toHaveAttribute("aria-label", /markiert/);
+  await expect.poll(async () => {
+    const movedBounds = await firstCell.boundingBox();
+    if (!movedBounds) return 0;
+    return Math.abs(
+      movedBounds.x + movedBounds.width / 2 - initialCenterX,
+    );
+  }).toBeGreaterThan(20);
+});
+
 test("the camera renders a centered viewport of cells and follows resize and pan", async ({
   page,
 }) => {
@@ -229,6 +336,16 @@ test("a mine hit locks only its sector and preserves camera movement", async ({
   await lockedCell.dispatchEvent("contextmenu");
   await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
   await lockedCell.dispatchEvent("click");
+  await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
+  const lockedBounds = await lockedCell.boundingBox();
+  expect(lockedBounds).not.toBeNull();
+  await page.mouse.move(
+    lockedBounds!.x + lockedBounds!.width / 2,
+    lockedBounds!.y + lockedBounds!.height / 2,
+  );
+  await page.mouse.down();
+  await page.waitForTimeout(650);
+  await page.mouse.up();
   await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
   await panCamera(page, 1, 0);
   await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
