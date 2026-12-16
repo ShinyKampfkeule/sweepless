@@ -41,5 +41,5 @@ Ein Sektor nach einem Minentreffer, in dem Zellen sichtbar bleiben, aber nicht m
 _Avoid_: verlorener Sektor
 
 **Kaskadenaufdeckung**:
-Das automatische Aufdecken zusammenhängender sicherer Zellen, das durch das Aufdecken eines leeren Feldes ausgelöst wird. Sie kann Sektorgrenzen überschreiten und wird in fortsetzbaren Batches verarbeitet.
+Das automatische Aufdecken zusammenhängender sicherer Zellen, das durch das Aufdecken eines leeren Feldes ausgelöst wird. Sie kann Sektorgrenzen überschreiten, deckt pro Klick lokal höchstens 100 zusammenhängende Null-Zellen synchron auf und zeigt direkt angrenzende Zahlenzellen einmalig mit auf.
 _Avoid_: Flood-fill (in der UI)

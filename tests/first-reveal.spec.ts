@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { isMine, positionKey, type Position } from "../src/lib/world";
+import {
+  countNeighborMines,
+  isMine,
+  positionKey,
+  type Position,
+} from "../src/lib/world";
 
 async function panCamera(page: Page, xOffset: number, yOffset: number) {
   const positionLabel = page.getByLabel("Sektorposition");
@@ -353,37 +358,62 @@ test("six solved neighbor sectors unlock the sector", async ({ page }) => {
   expect(Number(solvedSectorCount?.[1])).toBeGreaterThanOrEqual(6);
 });
 
-test("an empty cell starts a batched cross-sector cascade", async ({ page }) => {
+test("an empty cell starts one bounded local cascade", async ({ page }) => {
   await page.goto("/");
 
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("4");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
+  const markedNeighbor = page.locator(
+    '[data-world-x="1"][data-world-y="0"]',
+  );
+  if (
+    !isMine(4, { x: 1, y: 0 }, { x: 0, y: 0 }) &&
+    countNeighborMines(4, { x: 1, y: 0 }, { x: 0, y: 0 }) === 0
+  ) {
+    await markedNeighbor.click({ button: "right" });
+  }
   await page.getByRole("button", { name: /^Zelle A1,/ }).click();
 
   await expect(
     page.getByRole("button", { name: "Kaskade fortsetzen" }),
-  ).toBeVisible();
-  const revealedBeforeContinuation = await page
-    .locator('[aria-pressed="true"]')
+  ).toHaveCount(0);
+  await expect.poll(async () =>
+    page.locator('[aria-pressed="true"][aria-label*="0 Nachbarminen"]').count(),
+  ).toBeLessThanOrEqual(100);
+
+  const revealedEmptyCount = await page
+    .locator('[aria-pressed="true"][aria-label*="0 Nachbarminen"]')
     .count();
-  expect(revealedBeforeContinuation).toBeGreaterThan(0);
-  expect(revealedBeforeContinuation).toBeLessThan(100);
+  expect(revealedEmptyCount).toBeGreaterThan(0);
+  expect(revealedEmptyCount).toBeLessThanOrEqual(100);
+  expect(await page.locator('[aria-pressed="true"][aria-label*="Nachbarminen"]').count())
+    .toBeGreaterThan(revealedEmptyCount);
 
-  await page.getByRole("button", { name: "Kaskade fortsetzen" }).click();
-
-  const revealedAfterContinuation = await page
-    .locator('[aria-pressed="true"]')
-    .count();
-  expect(revealedAfterContinuation).toBeGreaterThan(revealedBeforeContinuation);
-
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const continueButton = page.getByRole("button", {
-      name: "Kaskade fortsetzen",
-    });
-    if (!(await continueButton.isVisible())) break;
-    await continueButton.click();
+  let secondEmpty: Position | undefined;
+  for (let index = 0; index < 100; index += 1) {
+    const position = { x: index % 10, y: Math.floor(index / 10) };
+    if (isMine(4, position, { x: 0, y: 0 })) continue;
+    if (countNeighborMines(4, position, { x: 0, y: 0 }) !== 0) continue;
+    const cell = page.locator(
+      `[data-world-x="${position.x}"][data-world-y="${position.y}"]`,
+    );
+    if ((await cell.getAttribute("aria-pressed")) !== "true") {
+      secondEmpty = position;
+      break;
+    }
   }
+  if (!secondEmpty) throw new Error("Expected another suitable empty cell.");
+  await page.locator(
+    `[data-world-x="${secondEmpty.x}"][data-world-y="${secondEmpty.y}"]`,
+  ).click();
+  await expect(
+    page.getByRole("button", { name: "Kaskade fortsetzen" }),
+  ).toHaveCount(0);
+  expect(await page
+    .locator('[aria-pressed="true"][aria-label*="0 Nachbarminen"]')
+    .count())
+    .toBeGreaterThan(revealedEmptyCount);
 
   await panCamera(page, 1, 0);
   await panCamera(page, -1, 0);

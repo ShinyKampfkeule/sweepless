@@ -29,7 +29,7 @@ const GRID_CELL_SIZE = 36;
 const MIN_ZOOM = 12 / GRID_CELL_SIZE;
 const MAX_ZOOM = 64 / GRID_CELL_SIZE;
 const VIEWPORT_BUFFER = 2;
-const CASCADE_BATCH_SIZE = 40;
+const CASCADE_ZERO_LIMIT = 100;
 const START_CAMERA: Position = {
   x: (SECTOR_SIZE - 1) / 2,
   y: (SECTOR_SIZE - 1) / 2,
@@ -59,7 +59,6 @@ const translations = {
     neighborSector: "Nachbarsektor",
     solvedState: "gelöst",
     unsolvedState: "ungelöst",
-    continueCascade: "Kaskade fortsetzen",
     mineWorld: "Minenwelt",
     mine: "Mine",
     neighborMines: "Nachbarminen",
@@ -83,8 +82,6 @@ const translations = {
     newWorldReady: "Neue Minenwelt bereit. Dein erster Zug ist sicher.",
     seedWorldReady: "Minenwelt mit eingegebenem Seed bereit.",
     cascadeComplete: "Kaskade vollständig aufgedeckt.",
-    cascadeWaiting: (count: number) => `Kaskade in Batches aufgedeckt — ${count} Zellen warten.`,
-    existingCascadeWaiting: "Zelle aufgedeckt — bestehende Kaskade wartet auf Fortsetzung.",
     neighborsOpened: (count: number) => `${count} Nachbarminen aufgedeckt.`,
     flagMarked: (name: string) => `Zelle ${name} markiert.`,
     flagRemoved: (name: string) => `Markierung von Zelle ${name} entfernt.`,
@@ -116,7 +113,6 @@ const translations = {
     neighborSector: "Neighbor sector",
     solvedState: "solved",
     unsolvedState: "unsolved",
-    continueCascade: "Continue reveal cascade",
     mineWorld: "Minesweeper world",
     mine: "Mine",
     neighborMines: "neighbor mines",
@@ -140,8 +136,6 @@ const translations = {
     newWorldReady: "New Minesweeper world ready. Your first move is safe.",
     seedWorldReady: "Minesweeper world with the entered seed is ready.",
     cascadeComplete: "Reveal cascade completed.",
-    cascadeWaiting: (count: number) => `Reveal cascade processed in batches — ${count} cells waiting.`,
-    existingCascadeWaiting: "Cell revealed — the existing cascade is waiting to continue.",
     neighborsOpened: (count: number) => `${count} neighboring mines revealed.`,
     flagMarked: (name: string) => `Cell ${name} marked.`,
     flagRemoved: (name: string) => `Mark from cell ${name} removed.`,
@@ -164,7 +158,6 @@ function translateStatus(status: string, language: Language): string {
   if (status.includes("Erste Zelle") || status.includes("First cell")) return text.statusFirst;
   if (status.includes("Kaskade gestartet") || status.includes("cascade started")) return text.statusCascade;
   if (status.includes("Kaskade vollständig") || status.includes("cascade completed")) return text.cascadeComplete;
-  if (status.includes("bestehende Kaskade") || status.includes("existing cascade")) return text.existingCascadeWaiting;
   if (status.includes("Ungültiger Seed") || status.includes("Invalid seed")) return text.invalidSeed;
   if (status.includes("Seed in die Zwischenablage") || status.includes("Seed copied")) return text.seedCopied;
   if (status.includes("abgebrochen") || status.includes("cancelled")) return text.replaceCancelled;
@@ -178,8 +171,6 @@ function translateStatus(status: string, language: Language): string {
   ) {
     if (lockedMatch) return text.statusLocked(Number(lockedMatch[1]), Number(lockedMatch[2]));
   }
-  const waitingMatch = status.match(/(\d+) Zellen warten|(\d+) cells waiting/);
-  if (waitingMatch) return text.cascadeWaiting(Number(waitingMatch[1] ?? waitingMatch[2]));
   const neighborMatch = status.match(/(\d+) Nachbarminen|(\d+) neighboring mines/);
   if (neighborMatch) return text.neighborsOpened(Number(neighborMatch[1] ?? neighborMatch[2]));
   const markedMatch = status.match(/Zelle (.+) markiert|Cell (.+) marked/);
@@ -328,9 +319,6 @@ export function GameBoard() {
     () => new Set(),
   );
   const [mineHits, setMineHits] = useState(0);
-  const [cascadeQueue, setCascadeQueue] = useState<Position[]>([]);
-  const cascadeQueueRef = useRef<Position[]>([]);
-  const cascadeSeenRef = useRef<Set<string>>(new Set());
   const [camera, setCamera] = useState<Position>(START_CAMERA);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(1);
@@ -543,7 +531,6 @@ export function GameBoard() {
           sector?: Position;
           zoom?: unknown;
           status?: unknown;
-          cascadeQueue?: Position[];
         };
         if (
           typeof saved.seed === "number" &&
@@ -576,12 +563,6 @@ export function GameBoard() {
             setZoom(saved.zoom);
           }
           if (typeof saved.status === "string") setStatus(saved.status);
-          const queue = Array.isArray(saved.cascadeQueue)
-            ? saved.cascadeQueue.filter(isPosition)
-            : [];
-          cascadeQueueRef.current = queue;
-          cascadeSeenRef.current = new Set(revealedKeys);
-          setCascadeQueue(queue);
         }
       }
     } catch {
@@ -609,7 +590,6 @@ export function GameBoard() {
         sector,
         zoom,
         status,
-        cascadeQueue,
       }),
     );
   }, [
@@ -625,7 +605,6 @@ export function GameBoard() {
     sector,
     zoom,
     status,
-    cascadeQueue,
   ]);
 
   function worldHasProgress() {
@@ -658,9 +637,6 @@ export function GameBoard() {
     setLockedSectors(new Set());
     setUnlockedSectors(new Set());
     setMineHits(0);
-    cascadeQueueRef.current = [];
-    cascadeSeenRef.current = new Set();
-    setCascadeQueue([]);
     setCamera(START_CAMERA);
     setZoom(1);
     setStatus(nextStatus);
@@ -698,68 +674,61 @@ export function GameBoard() {
   }
 
   function startCascade(position: Position, activeSafeStart: Position) {
-    cascadeSeenRef.current = new Set([positionKey(position)]);
-    const queue = [position];
-    cascadeQueueRef.current = queue;
-    return processCascadeBatch(activeSafeStart);
-  }
-
-  function processCascadeBatch(activeSafeStart: Position) {
-    const queue = cascadeQueueRef.current;
     const nextRevealed = new Set(revealed);
-    let processed = 0;
+    const seen = new Set([positionKey(position)]);
+    const queue = [position];
+    let revealedZeros = 0;
 
-    while (queue.length > 0 && processed < CASCADE_BATCH_SIZE) {
-      const position = queue.shift()!;
-      const key = positionKey(position);
+    while (queue.length > 0 && revealedZeros < CASCADE_ZERO_LIMIT) {
+      const current = queue.shift()!;
+      const key = positionKey(current);
       if (
         nextRevealed.has(key) ||
         flagged.has(key) ||
-        isSectorLocked(sectorOfCell(position)) ||
-        isMine(seed, position, activeSafeStart)
+        isSectorLocked(sectorOfCell(current)) ||
+        isMine(seed, current, activeSafeStart)
       ) {
         continue;
       }
 
       nextRevealed.add(key);
-      processed += 1;
+      const neighborCount = countNeighborMines(
+        seed,
+        current,
+        activeSafeStart,
+      );
+      if (neighborCount !== 0) continue;
 
-      if (countNeighborMines(seed, position, activeSafeStart) !== 0) continue;
-
+      revealedZeros += 1;
       for (let yOffset = -1; yOffset <= 1; yOffset += 1) {
         for (let xOffset = -1; xOffset <= 1; xOffset += 1) {
           if (xOffset === 0 && yOffset === 0) continue;
           const neighbor = {
-            x: position.x + xOffset,
-            y: position.y + yOffset,
+            x: current.x + xOffset,
+            y: current.y + yOffset,
           };
           const neighborKey = positionKey(neighbor);
           if (
-            cascadeSeenRef.current.has(neighborKey) ||
+            seen.has(neighborKey) ||
+            nextRevealed.has(neighborKey) ||
             flagged.has(neighborKey) ||
             isSectorLocked(sectorOfCell(neighbor)) ||
             isMine(seed, neighbor, activeSafeStart)
           ) {
             continue;
           }
-          cascadeSeenRef.current.add(neighborKey);
-          queue.push(neighbor);
+          seen.add(neighborKey);
+          if (countNeighborMines(seed, neighbor, activeSafeStart) === 0) {
+            queue.push(neighbor);
+          } else {
+            nextRevealed.add(neighborKey);
+          }
         }
       }
     }
 
-    cascadeQueueRef.current = queue;
     setRevealed(nextRevealed);
-    setCascadeQueue(queue.length > 0 ? [...queue] : []);
-    const didUnlock = reconcileLockedSectors(nextRevealed, activeSafeStart);
-    setStatus(
-      didUnlock
-        ? text.statusUnlocked
-        : queue.length > 0
-          ? text.cascadeWaiting(queue.length)
-          : text.cascadeComplete,
-    );
-    return didUnlock;
+    return reconcileLockedSectors(nextRevealed, activeSafeStart);
   }
 
   function revealCell(position: Position) {
@@ -782,9 +751,6 @@ export function GameBoard() {
         return next;
       });
       setMineHits((current) => current + 1);
-      cascadeQueueRef.current = [];
-      cascadeSeenRef.current = new Set();
-      setCascadeQueue([]);
       const didUnlock = reconcileLockedSectors(
         nextRevealed,
         activeSafeStart,
@@ -803,45 +769,12 @@ export function GameBoard() {
     setRevealed(nextRevealed);
 
     if (neighborCount === 0) {
-      if (cascadeQueueRef.current.length === 0) {
-        const didUnlock = startCascade(position, activeSafeStart);
-        if (!didUnlock) {
-          setStatus(
-            !safeStart
-              ? text.statusFirst
-              : text.statusCascade,
-          );
-        }
-      } else {
-        for (let yOffset = -1; yOffset <= 1; yOffset += 1) {
-          for (let xOffset = -1; xOffset <= 1; xOffset += 1) {
-            if (xOffset === 0 && yOffset === 0) continue;
-            const neighbor = {
-              x: position.x + xOffset,
-              y: position.y + yOffset,
-            };
-            const neighborKey = positionKey(neighbor);
-            if (
-              cascadeSeenRef.current.has(neighborKey) ||
-              flagged.has(neighborKey) ||
-              isSectorLocked(sectorOfCell(neighbor)) ||
-              isMine(seed, neighbor, activeSafeStart)
-            ) {
-              continue;
-            }
-            cascadeSeenRef.current.add(neighborKey);
-            cascadeQueueRef.current.push(neighbor);
-          }
-        }
-        setCascadeQueue([...cascadeQueueRef.current]);
-        const didUnlock = reconcileLockedSectors(
-          nextRevealed,
-          activeSafeStart,
-        );
+      const didUnlock = startCascade(position, activeSafeStart);
+      if (!didUnlock) {
         setStatus(
-          didUnlock
-            ? text.statusUnlocked
-            : text.existingCascadeWaiting,
+          !safeStart
+            ? text.statusFirst
+            : text.statusCascade,
         );
       }
     } else {
@@ -1491,19 +1424,6 @@ export function GameBoard() {
           </div>
         )}
 
-        {cascadeQueue.length > 0 && (
-          <Button
-            aria-label={text.continueCascade}
-            className="pointer-events-auto mt-3"
-            onClick={() => {
-              if (safeStart) processCascadeBatch(safeStart);
-            }}
-            size="sm"
-            variant="secondary"
-          >
-            {text.continueCascade}
-          </Button>
-        )}
 
         <p className="mt-2 text-xs leading-5 text-slate-500">
           {text.controlHint}
