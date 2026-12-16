@@ -1,0 +1,3 @@
+# Begrenzte Null-Zellen-Cluster und versionierte Minenwelten
+
+Jeder Null-Zellen-Cluster, dessen Zellen sich horizontal, vertikal oder diagonal berühren, ist auf 250 Zellen begrenzt, auch über Sektorgrenzen hinweg; die Kaskadenaufdeckung deckt den vollständigen Cluster und angrenzende sichere Zahlen auf, selbst wenn ein Teil in einem gesperrten Sektor liegt. Die Clustergrenze hat Vorrang vor der bisherigen Minenverteilung, deren Dichte und Muster der Welterzeuger so weit wie möglich erhalten soll. Gespeicherte Minenwelten führen eine Welterzeugungs-Version; nicht unterstützte Versionen werden nicht mit einer abweichenden Minenkarte geladen, sondern als unspielbar angezeigt und bis zur bewussten Entscheidung für eine neue Welt erhalten.
