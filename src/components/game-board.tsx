@@ -343,6 +343,7 @@ export function GameBoard() {
   const text = translations[language];
   const sector = useMemo(() => sectorAtCamera(camera), [camera]);
   const cellSize = GRID_CELL_SIZE * zoom;
+  const cellPitch = cellSize + 1;
   const grid = useMemo(() => {
     if (viewportSize.width === 0 || viewportSize.height === 0) return null;
 
@@ -946,6 +947,10 @@ export function GameBoard() {
       pointDistance(point, start.point) > 10
     ) {
       didDrag.current = true;
+      setCamera({
+        x: start.camera.x - (point.x - start.point.x) / cellPitch,
+        y: start.camera.y - (point.y - start.point.y) / cellPitch,
+      });
     }
   }
 
@@ -955,12 +960,17 @@ export function GameBoard() {
   ) {
     const wasPinching = pinchStart.current !== null;
     const start = gestureStart.current;
-    if (allowPan && !wasPinching && start?.pointerId === event.pointerId) {
+    if (
+      allowPan &&
+      !wasPinching &&
+      didDrag.current &&
+      start?.pointerId === event.pointerId
+    ) {
       const deltaX = event.clientX - start.point.x;
       const deltaY = event.clientY - start.point.y;
       setCamera({
-        x: Math.round(start.camera.x - deltaX / cellSize - 0.5) + 0.5,
-        y: Math.round(start.camera.y - deltaY / cellSize - 0.5) + 0.5,
+        x: start.camera.x - deltaX / cellPitch,
+        y: start.camera.y - deltaY / cellPitch,
       });
     }
 
@@ -1057,10 +1067,11 @@ export function GameBoard() {
       >
         {grid && (
           <div
-            className="absolute left-1/2 top-1/2 grid -translate-x-1/2 -translate-y-1/2 gap-px"
+            className="absolute left-1/2 top-1/2 grid gap-px"
             style={{
               gridTemplateColumns: `repeat(${grid.columns}, ${cellSize}px)`,
               gridTemplateRows: `repeat(${grid.rows}, ${cellSize}px)`,
+              transform: `translate(calc(-50% + ${(grid.startX + (grid.columns - 1) / 2 - camera.x) * cellPitch}px), calc(-50% + ${(grid.startY + (grid.rows - 1) / 2 - camera.y) * cellPitch}px))`,
             }}
           >
             {Array.from(

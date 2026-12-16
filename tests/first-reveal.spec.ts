@@ -505,6 +505,36 @@ test("dragging moves the world and the mouse wheel zooms", async ({ page }) => {
   await expect(page.getByLabel("Zoomstufe")).not.toHaveText("100 %");
 });
 
+test("mouse dragging on a cell pans continuously and suppresses the click", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
+
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  const cell = board.locator('[data-world-x="1"][data-world-y="0"]');
+  const initialBounds = await cell.boundingBox();
+  expect(initialBounds).not.toBeNull();
+
+  await page.mouse.move(
+    initialBounds!.x + initialBounds!.width / 2,
+    initialBounds!.y + initialBounds!.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    initialBounds!.x + initialBounds!.width / 2 + 12,
+    initialBounds!.y + initialBounds!.height / 2,
+  );
+
+  await expect.poll(async () => {
+    const movedBounds = await cell.boundingBox();
+    return movedBounds?.x ?? 0;
+  }).not.toBe(initialBounds!.x);
+
+  await page.mouse.up();
+  await expect(cell).toHaveAttribute("aria-pressed", "false");
+});
+
 test("a long touch marks a cell and a pinch zooms the world", async ({ page }) => {
   await page.goto("/");
 
