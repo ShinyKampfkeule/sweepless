@@ -112,10 +112,26 @@ test("the header exposes default-open statistics and a settings menu", async ({ 
   );
   await expect(page.getByLabel("Sektorposition")).toBeVisible();
   await expect(page.getByLabel("Zoomstufe")).toBeVisible();
+  const tutorial = page
+    .getByRole("heading", { name: "Der erste Schritt ist sicher." })
+    .locator("..");
+  const statisticsBox = await page
+    .getByLabel("Erkundungsstatistik")
+    .boundingBox();
+  const tutorialBox = await tutorial.boundingBox();
+  expect(statisticsBox).not.toBeNull();
+  expect(tutorialBox).not.toBeNull();
+  expect(statisticsBox!.y + statisticsBox!.height).toBeLessThanOrEqual(
+    tutorialBox!.y,
+  );
 
   await statisticsToggle.click();
   await expect(statisticsToggle).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByLabel("Erkundungsstatistik")).toHaveCount(0);
+  await statisticsToggle.click();
+  await page.keyboard.press("Escape");
+  await expect(statisticsToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(statisticsToggle).toBeFocused();
 
   const settingsToggle = page.getByRole("button", { name: "Einstellungen" });
   await expect(settingsToggle).toHaveAttribute("aria-expanded", "false");

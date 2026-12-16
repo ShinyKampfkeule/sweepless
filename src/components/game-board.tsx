@@ -402,18 +402,24 @@ export function GameBoard() {
   }, [language, preferencesHydrated]);
 
   useEffect(() => {
-    if (!settingsOpen) return;
+    if (!settingsOpen && !statisticsOpen) return;
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      setSettingsOpen(false);
-      window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
+      } else if (statisticsOpen) {
+        setStatisticsOpen(false);
+        window.requestAnimationFrame(() => statisticsToggleRef.current?.focus());
+      }
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [settingsOpen]);
+  }, [settingsOpen, statisticsOpen]);
 
   const pendingFocus = useRef<Position | null>(null);
+  const statisticsToggleRef = useRef<HTMLButtonElement>(null);
   const settingsToggleRef = useRef<HTMLButtonElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const pointerPositions = useRef(new Map<number, PointerPoint>());
@@ -1283,6 +1289,7 @@ export function GameBoard() {
         </Link>
         <div className="flex items-center gap-2">
           <Button
+            ref={statisticsToggleRef}
             aria-expanded={statisticsOpen}
             aria-label={text.statistics}
             onClick={() => setStatisticsOpen((open) => !open)}
@@ -1438,7 +1445,7 @@ export function GameBoard() {
       )}
 
       {tutorialOpen && (
-        <section className="pointer-events-none fixed left-3 right-3 top-16 z-20 mx-auto flex max-h-[calc(100dvh-6rem)] max-w-xl flex-col items-center overflow-y-auto rounded-2xl border border-white/10 bg-card/70 p-4 text-center shadow-xl backdrop-blur-md sm:left-4 sm:right-auto sm:top-28 sm:max-h-[calc(100dvh-8rem)] sm:w-[min(100%-2rem,34rem)] sm:p-5">
+        <section className="pointer-events-none fixed left-3 right-3 top-32 z-20 mx-auto flex max-h-[calc(100dvh-6rem)] max-w-xl flex-col items-center overflow-y-auto rounded-2xl border border-white/10 bg-card/70 p-4 text-center shadow-xl backdrop-blur-md sm:left-4 sm:right-auto sm:top-32 sm:max-h-[calc(100dvh-8rem)] sm:w-[min(100%-2rem,34rem)] sm:p-5">
         <Button
           aria-label={text.close}
           onClick={() => setTutorialOpen(false)}
