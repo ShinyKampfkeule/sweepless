@@ -505,6 +505,93 @@ test("dragging moves the world and the mouse wheel zooms", async ({ page }) => {
   await expect(page.getByLabel("Zoomstufe")).not.toHaveText("100 %");
 });
 
+test("mouse wheel zoom keeps the world point under the pointer stable", async ({
+  page,
+}) => {
+  test.skip(
+    !test.info().project.name.startsWith("chromium"),
+    "Stable mouse-wheel anchors are covered by the desktop browser project.",
+  );
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
+
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  await expect(board).toBeVisible();
+  const bounds = await board.boundingBox();
+  expect(bounds).not.toBeNull();
+
+  const pointer = {
+    x: bounds!.x + bounds!.width * 0.9,
+    y: bounds!.y + bounds!.height * 0.5,
+  };
+  await page.mouse.move(pointer.x, pointer.y);
+
+  const worldPointBefore = await page.evaluate(({ x, y }) => {
+    const element = (document.elementFromPoint(x, y) as HTMLElement | null)
+      ?.closest<HTMLElement>("button[data-world-x][data-world-y]");
+    return element
+      ? `${element.dataset.worldX ?? ""},${element.dataset.worldY ?? ""}`
+      : "";
+  }, pointer);
+  expect(worldPointBefore).not.toBe(",");
+
+  await page.mouse.wheel(0, -100);
+  await expect(page.getByLabel("Zoomstufe")).not.toHaveText("100 %");
+
+  await expect.poll(() => page.evaluate(({ x, y }) => {
+    const element = (document.elementFromPoint(x, y) as HTMLElement | null)
+      ?.closest<HTMLElement>("button[data-world-x][data-world-y]");
+    return element
+      ? `${element.dataset.worldX ?? ""},${element.dataset.worldY ?? ""}`
+      : "";
+  }, pointer)).toBe(worldPointBefore);
+});
+
+test("mouse wheel zoom clamps cell size and updates visible cells", async ({
+  page,
+}) => {
+  test.skip(
+    !test.info().project.name.startsWith("chromium"),
+    "Mouse-wheel zoom is covered by the desktop browser project.",
+  );
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
+
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  const bounds = await board.boundingBox();
+  expect(bounds).not.toBeNull();
+  await page.mouse.move(
+    bounds!.x + bounds!.width * 0.5,
+    bounds!.y + bounds!.height * 0.5,
+  );
+
+  for (let index = 0; index < 30; index += 1) {
+    await page.mouse.wheel(0, -100);
+  }
+  await expect(page.getByLabel("Zoomstufe")).toHaveText("178 %");
+  await expect.poll(async () => page.evaluate(() => {
+    const board = document.querySelector<HTMLElement>('[aria-label="Minenwelt"]');
+    return [...(board?.querySelectorAll<HTMLElement>("button") ?? [])]
+      .some((cell) => Math.abs(cell.getBoundingClientRect().width - 64) < 0.5);
+  })).toBe(true);
+
+  const maximumCellCount = await board.getByRole("button").count();
+  for (let index = 0; index < 30; index += 1) {
+    await page.mouse.wheel(0, 100);
+  }
+  await expect(page.getByLabel("Zoomstufe")).toHaveText("33 %");
+  await expect.poll(async () => page.evaluate(() => {
+    const board = document.querySelector<HTMLElement>('[aria-label="Minenwelt"]');
+    return [...(board?.querySelectorAll<HTMLElement>("button") ?? [])]
+      .some((cell) => Math.abs(cell.getBoundingClientRect().width - 12) < 0.5);
+  })).toBe(true);
+
+  await expect.poll(() => board.getByRole("button").count())
+    .toBeGreaterThan(maximumCellCount);
+});
+
 test("mouse dragging on a cell pans continuously and suppresses the click", async ({
   page,
 }) => {
@@ -621,7 +708,7 @@ test("a long touch marks a cell and a pinch zooms the world", async ({ page }) =
     pointerId: 3,
     pointerType: "touch",
   });
-  await expect(page.getByLabel("Zoomstufe")).toHaveText("150 %");
+  await expect(page.getByLabel("Zoomstufe")).toHaveText("160 %");
 });
 
 test("a touch tap reveals a cell", async ({ page }) => {

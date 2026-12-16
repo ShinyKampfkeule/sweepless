@@ -25,9 +25,9 @@ import {
 } from "@/lib/world";
 
 const COLUMNS = "ABCDEFGHIJ";
-const MIN_ZOOM = 0.7;
-const MAX_ZOOM = 1.5;
 const GRID_CELL_SIZE = 36;
+const MIN_ZOOM = 12 / GRID_CELL_SIZE;
+const MAX_ZOOM = 64 / GRID_CELL_SIZE;
 const VIEWPORT_BUFFER = 2;
 const CASCADE_BATCH_SIZE = 40;
 const START_CAMERA: Position = {
@@ -282,7 +282,6 @@ function clampZoom(value: number): number {
 function isPosition(value: unknown): value is Position {
   if (!value || typeof value !== "object") return false;
   const position = value as Partial<Position>;
-  /* eslint-disable react-hooks/refs */
   return (
     typeof position.x === "number" &&
     Number.isInteger(position.x) &&
@@ -495,7 +494,24 @@ export function GameBoard() {
 
     const handleWheel = (event: WheelEvent) => {
       event.preventDefault();
-      setZoom((current) => clampZoom(current - event.deltaY * 0.001));
+      const nextZoom = clampZoom(zoom - event.deltaY * 0.001);
+      if (nextZoom === zoom) return;
+
+      const bounds = element.getBoundingClientRect();
+      const offsetX = event.clientX - (bounds.left + bounds.width / 2);
+      const offsetY = event.clientY - (bounds.top + bounds.height / 2);
+      const currentCellPitch = GRID_CELL_SIZE * zoom + 1;
+      const nextCellPitch = GRID_CELL_SIZE * nextZoom + 1;
+      const anchor = {
+        x: camera.x + offsetX / currentCellPitch,
+        y: camera.y + offsetY / currentCellPitch,
+      };
+
+      setCamera({
+        x: anchor.x - offsetX / nextCellPitch,
+        y: anchor.y - offsetY / nextCellPitch,
+      });
+      setZoom(nextZoom);
     };
 
     element.addEventListener("wheel", handleWheel, { passive: false });
@@ -504,7 +520,7 @@ export function GameBoard() {
       element.removeEventListener("wheel", handleWheel);
       if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
     };
-  }, []);
+  }, [camera, zoom]);
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
@@ -1444,5 +1460,4 @@ export function GameBoard() {
       </p>
     </main>
   );
-  /* eslint-enable react-hooks/refs */
 }
