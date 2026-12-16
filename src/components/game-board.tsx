@@ -337,6 +337,16 @@ export function GameBoard() {
   const [unlockedSectors, setUnlockedSectors] = useState<Set<string>>(
     () => new Set(),
   );
+  const [mineHitKey, setMineHitKey] = useState<string | null>(null);
+  const [lockFeedback, setLockFeedback] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [unlockFeedback, setUnlockFeedback] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [revealDelays, setRevealDelays] = useState<Map<string, number>>(
+    () => new Map(),
+  );
   const [mineHits, setMineHits] = useState(0);
   const [camera, setCamera] = useState<Position>(START_CAMERA);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -493,6 +503,18 @@ export function GameBoard() {
     }
     if (unlocked.length > 0) {
       setUnlockedSectors((current) => new Set([...current, ...unlocked]));
+      setUnlockFeedback((current) => {
+        const next = new Set(current);
+        for (const key of unlocked) next.add(key);
+        return next;
+      });
+      window.setTimeout(() => {
+        setUnlockFeedback((current) => {
+          const next = new Set(current);
+          for (const key of unlocked) next.delete(key);
+          return next;
+        });
+      }, 500);
     }
     return unlocked.length > 0;
   }
@@ -678,6 +700,10 @@ export function GameBoard() {
     setFlagged(new Set());
     setLockedSectors(new Set());
     setUnlockedSectors(new Set());
+    setMineHitKey(null);
+    setLockFeedback(new Set());
+    setUnlockFeedback(new Set());
+    setRevealDelays(new Map());
     setMineHits(0);
     setCamera(START_CAMERA);
     setZoom(1);
@@ -774,6 +800,17 @@ export function GameBoard() {
     }
 
     setRevealed(nextRevealed);
+    setRevealDelays((current) => {
+      const next = new Map(current);
+      let index = 0;
+      for (const key of nextRevealed) {
+        if (!current.has(key)) {
+          next.set(key, index);
+          index += 1;
+        }
+      }
+      return next;
+    });
     return reconcileLockedSectors(nextRevealed, activeSafeStart);
   }
 
@@ -791,6 +828,16 @@ export function GameBoard() {
       const cellSectorKey = positionKey(cellSector);
       const nextLocks = new Set(lockedSectors).add(cellSectorKey);
       setRevealed(nextRevealed);
+      setMineHitKey(key);
+      window.setTimeout(() => setMineHitKey((current) => current === key ? null : current), 300);
+      setLockFeedback((current) => new Set([...current, cellSectorKey]));
+      window.setTimeout(() => {
+        setLockFeedback((current) => {
+          const next = new Set(current);
+          next.delete(cellSectorKey);
+          return next;
+        });
+      }, 500);
       setUnlockedSectors((current) => {
         const next = new Set(current);
         next.delete(cellSectorKey);
@@ -813,6 +860,12 @@ export function GameBoard() {
     const neighborCount = countNeighborMines(seed, position, activeSafeStart);
     const nextRevealed = new Set(revealed).add(key);
     setRevealed(nextRevealed);
+    setRevealDelays((current) => {
+      if (current.has(key)) return current;
+      const next = new Map(current);
+      next.set(key, 0);
+      return next;
+    });
 
     if (neighborCount === 0) {
       const didUnlock = startCascade(position, activeSafeStart);
@@ -1149,6 +1202,8 @@ export function GameBoard() {
                   isRevealed && !mine
                     ? countNeighborMines(seed, position, safeStart)
                     : null;
+                const cellSectorKey = positionKey(cellSector);
+                const revealDelay = revealDelays.get(key) ?? 0;
                 const sectorLabel =
                   cellSector.x === 0 && cellSector.y === 0
                     ? ""
@@ -1167,6 +1222,13 @@ export function GameBoard() {
                     key={key}
                     data-world-x={position.x}
                     data-world-y={position.y}
+                    data-revealed={isRevealed ? "true" : undefined}
+                    data-mine-hit={mineHitKey === key ? "true" : undefined}
+                    data-sector-lock={lockFeedback.has(cellSectorKey) ? "true" : undefined}
+                    data-sector-unlock={unlockFeedback.has(cellSectorKey) ? "true" : undefined}
+                    style={{
+                      animationDelay: isRevealed ? `${revealDelay * 25}ms` : undefined,
+                    }}
                     aria-label={
                       isRevealed
                         ? `${sectorLabel}${text.cell} ${cellName(position)}, ${mine ? text.mine : `${neighborCount} ${text.neighborMines}`}`
@@ -1177,14 +1239,14 @@ export function GameBoard() {
                     className={`flex size-full min-w-0 items-center justify-center rounded-[2px] text-[10px] font-bold transition duration-150 ${
                       isRevealed
                         ? mine
-                          ? "bg-rose-500/20 text-rose-300"
-                          : "bg-slate-800 text-emerald-200"
+                          ? "mine-hit-cell bg-rose-500/20 text-rose-300"
+                          : "cell-reveal bg-slate-800 text-emerald-200"
                         : isFlagged
                           ? "border border-amber-300/50 bg-amber-300/10 text-amber-200"
                           : cellSectorLocked
                             ? "cursor-not-allowed border border-slate-700/80 bg-slate-800/80 text-slate-500 opacity-60"
                             : "border border-slate-700/80 bg-slate-800/80 text-slate-500 hover:border-emerald-300/50 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
-                    } ${sectorLines}`}
+                    } ${lockFeedback.has(cellSectorKey) ? "sector-lock-feedback" : ""} ${unlockFeedback.has(cellSectorKey) ? "sector-unlock-feedback" : ""} ${sectorLines}`}
                     onClick={() => {
                       if (suppressClick.current) return;
                       revealCell(position);

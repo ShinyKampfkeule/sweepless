@@ -372,6 +372,45 @@ test("the camera renders a centered viewport of cells and follows resize and pan
   await expect(board.locator('[data-world-x="25"][data-world-y="0"]')).toHaveCount(1);
 });
 
+test("mine, lock, unlock, and reveal feedback use visible timed states", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
+  await openSettings(page);
+  const seedInput = page.getByRole("textbox", { name: "Seed" });
+  await seedInput.fill("4");
+  await page.getByRole("button", { name: "Seed übernehmen" }).click();
+
+  const safeStart = { x: 0, y: 0 };
+  await page.locator('[data-world-x="0"][data-world-y="0"]').click();
+  await expect(
+    page.locator('[data-world-x="0"][data-world-y="0"]'),
+  ).toHaveAttribute("data-revealed", "true");
+  await expect(
+    page.locator('[data-world-x="0"][data-world-y="0"]'),
+  ).toHaveCSS("animation-name", "cell-reveal");
+
+  const mine = Array.from({ length: 100 }, (_, index) => ({
+    x: index % 10,
+    y: Math.floor(index / 10),
+  })).find((position: Position) => isMine(4, position, safeStart));
+  if (!mine) throw new Error("Expected seed 4 to contain a mine in sector 0, 0.");
+
+  const mineCell = page.locator(
+    `[data-world-x="${mine.x}"][data-world-y="${mine.y}"]`,
+  );
+  await mineCell.click();
+
+  await expect(
+    page.locator('[data-sector-lock="true"]').first(),
+  ).toBeVisible();
+  await expect(mineCell).toHaveCSS("animation-name", "mine-hit");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(mineCell).toHaveCSS("animation-name", "none");
+});
+
 test("a mine hit locks only its sector and preserves camera movement", async ({
   page,
 }) => {
