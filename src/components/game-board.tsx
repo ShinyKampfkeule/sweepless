@@ -42,6 +42,7 @@ const START_CAMERA: Position = {
 const WORLD_STORAGE_KEY = "sweepless.world.v1";
 const LANGUAGE_STORAGE_KEY = "sweepless-language";
 const THEME_STORAGE_KEY = "sweepless-theme";
+const TUTORIAL_STORAGE_KEY = "sweepless-tutorial-completed";
 type Language = "de" | "en";
 type Theme = "dark" | "light";
 
@@ -104,6 +105,32 @@ const translations = {
     flags: "Markierungen",
     reopenTutorial: "Tutorial erneut öffnen",
     close: "Schließen",
+    tutorialTitle: "Sweepless-Tutorial",
+    tutorialBack: "Zurück",
+    tutorialNext: "Weiter",
+    tutorialDone: "Fertig",
+    tutorialSteps: [
+      {
+        title: "Panning & Zoom",
+        desktop: "Ziehe mit gedrückter linker Maustaste oder verwende Pfeiltasten. Zoomen gelingt mit Mausrad oder +/-.",
+        touch: "Ziehe mit einem Finger, um die Welt zu verschieben. Zwei-Finger-Pinch zoomt.",
+      },
+      {
+        title: "Felder aufdecken",
+        desktop: "Linksklick oder Enter deckt ein verdecktes Feld auf.",
+        touch: "Tippe kurz auf ein Feld, um es aufzudecken.",
+      },
+      {
+        title: "Zellen markieren",
+        desktop: "Rechtsklick oder Lang-Linksklick markiert eine Zelle.",
+        touch: "Langer Druck markiert eine Zelle.",
+      },
+      {
+        title: "6/6-Freischaltung",
+        desktop: "Nach einem Minentreffer bleibt der Sektor gesperrt, bis sechs der acht Nachbarsektoren gelöst sind.",
+        touch: "Löse sechs Nachbarsektoren, um einen gesperrten Sektor wieder freizuschalten.",
+      },
+    ],
     sectorPosition: "Sektorposition",
     zoomLevel: "Zoomstufe",
   },
@@ -165,6 +192,32 @@ const translations = {
     flags: "Flags",
     reopenTutorial: "Reopen tutorial",
     close: "Close",
+    tutorialTitle: "Sweepless tutorial",
+    tutorialBack: "Back",
+    tutorialNext: "Next",
+    tutorialDone: "Done",
+    tutorialSteps: [
+      {
+        title: "Panning & Zoom",
+        desktop: "Drag with the left mouse button held or use arrow keys. Zoom with the mouse wheel or +/-.",
+        touch: "Drag with one finger to move around. Pinch with two fingers to zoom.",
+      },
+      {
+        title: "Reveal cells",
+        desktop: "Left-click or press Enter to reveal a covered cell.",
+        touch: "Tap a cell briefly to reveal it.",
+      },
+      {
+        title: "Mark cells",
+        desktop: "Right-click or long left press to mark a cell.",
+        touch: "Long press to mark a cell.",
+      },
+      {
+        title: "6/6 unlocking",
+        desktop: "After a mine hit, the sector stays locked until six of its eight neighboring sectors are solved.",
+        touch: "Solve six neighboring sectors to unlock a locked sector again.",
+      },
+    ],
     sectorPosition: "Sector position",
     zoomLevel: "Zoom level",
   },
@@ -357,7 +410,8 @@ export function GameBoard() {
   const [theme, setTheme] = useState<Theme>("dark");
   const [statisticsOpen, setStatisticsOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [tutorialOpen, setTutorialOpen] = useState(true);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState(0);
   const [preferencesHydrated, setPreferencesHydrated] = useState(false);
   const text = translations[language];
   const sector = useMemo(() => sectorAtCamera(camera), [camera]);
@@ -390,6 +444,10 @@ export function GameBoard() {
       const storedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
       setLanguage(nextLanguage);
       setTheme(storedTheme === "light" ? "light" : "dark");
+      setTutorialStep(0);
+      setTutorialOpen(
+        window.localStorage.getItem(TUTORIAL_STORAGE_KEY) !== "completed",
+      );
       setPreferencesHydrated(true);
     });
     return () => window.cancelAnimationFrame(frame);
@@ -412,11 +470,13 @@ export function GameBoard() {
   }, [language, preferencesHydrated]);
 
   useEffect(() => {
-    if (!settingsOpen && !statisticsOpen) return;
+    if (!settingsOpen && !statisticsOpen && !tutorialOpen) return;
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      if (settingsOpen) {
+      if (tutorialOpen) {
+        closeTutorial();
+      } else if (settingsOpen) {
         setSettingsOpen(false);
         window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
       } else if (statisticsOpen) {
@@ -426,11 +486,17 @@ export function GameBoard() {
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [settingsOpen, statisticsOpen]);
+  }, [settingsOpen, statisticsOpen, tutorialOpen]);
+
+  useEffect(() => {
+    if (!tutorialOpen) return;
+    window.requestAnimationFrame(() => tutorialCloseRef.current?.focus());
+  }, [tutorialOpen]);
 
   const pendingFocus = useRef<Position | null>(null);
   const statisticsToggleRef = useRef<HTMLButtonElement>(null);
   const settingsToggleRef = useRef<HTMLButtonElement>(null);
+  const tutorialCloseRef = useRef<HTMLButtonElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const pointerPositions = useRef(new Map<number, PointerPoint>());
   const gestureStart = useRef<{
@@ -721,6 +787,13 @@ export function GameBoard() {
       text.newWorldReady,
     );
     setSettingsOpen(false);
+    window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
+  }
+
+  function closeTutorial() {
+    window.localStorage.setItem(TUTORIAL_STORAGE_KEY, "completed");
+    setTutorialOpen(false);
+    setTutorialStep(0);
     window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
   }
 
@@ -1493,6 +1566,7 @@ export function GameBoard() {
             <Button
               aria-label={text.reopenTutorial}
               onClick={() => {
+                setTutorialStep(0);
                 setTutorialOpen(true);
                 setSettingsOpen(false);
                 window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
@@ -1507,25 +1581,91 @@ export function GameBoard() {
       )}
 
       {tutorialOpen && (
-        <section className="pointer-events-none fixed left-3 right-3 top-32 z-20 mx-auto flex max-h-[calc(100dvh-6rem)] max-w-xl flex-col items-center overflow-y-auto rounded-2xl border border-white/10 bg-card/70 p-4 text-center shadow-xl backdrop-blur-md sm:left-4 sm:right-auto sm:top-32 sm:max-h-[calc(100dvh-8rem)] sm:w-[min(100%-2rem,34rem)] sm:p-5">
-        <Button
-          aria-label={text.close}
-          onClick={() => setTutorialOpen(false)}
-          size="icon"
-          variant="secondary"
-          className="pointer-events-auto absolute right-3 top-3"
+        <section
+          role="dialog"
+          aria-modal="false"
+          aria-label={text.tutorialTitle}
+          className="pointer-events-none fixed left-3 right-3 top-32 z-20 mx-auto flex max-h-[calc(100dvh-7rem)] max-w-xl flex-col overflow-y-auto rounded-2xl border border-white/10 bg-card/95 p-4 text-left shadow-2xl backdrop-blur-xl sm:left-4 sm:right-auto sm:top-32 sm:max-h-[calc(100dvh-8rem)] sm:w-[min(100%-2rem,34rem)] sm:p-5"
         >
-          <X aria-hidden="true" size={16} />
-        </Button>
-        <p className="mb-3 hidden text-xs font-bold uppercase tracking-[0.24em] text-emerald-300 sm:block">
-          {text.adventure}
-        </p>
-        <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-4xl">
-          {text.heading}
-        </h1>
-        <p className="mt-3 hidden max-w-md text-sm leading-6 text-slate-400 sm:block sm:text-base">
-          {text.intro}
-        </p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.24em] text-emerald-300">
+                {language === "de" ? "Kurze Einführung" : "Quick introduction"}
+              </p>
+              <h1 className="mt-1 text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                {text.tutorialTitle}
+              </h1>
+              <h2 className="mt-2 text-lg font-bold text-foreground sm:text-xl">
+                {text.heading}
+              </h2>
+            </div>
+            <Button
+              ref={tutorialCloseRef}
+              aria-label={text.close}
+              onClick={closeTutorial}
+              size="icon"
+              variant="secondary"
+              className="pointer-events-auto shrink-0"
+            >
+              <X aria-hidden="true" size={16} />
+            </Button>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-white/10 bg-background/40 p-4">
+            <p className="text-sm font-bold text-emerald-300">
+              {tutorialStep + 1} / {text.tutorialSteps.length}
+            </p>
+            <h2 className="mt-1 text-lg font-bold text-foreground">
+              {text.tutorialSteps[tutorialStep].title}
+            </h2>
+            <div className="mt-3 grid gap-2 text-sm leading-6 text-slate-300">
+              <p>
+                <strong className="text-foreground">
+                  {language === "de" ? "Desktop:" : "Desktop:"}
+                </strong>{" "}
+                {text.tutorialSteps[tutorialStep].desktop}
+              </p>
+              <p>
+                <strong className="text-foreground">
+                  {language === "de" ? "Touch:" : "Touch:"}
+                </strong>{" "}
+                {text.tutorialSteps[tutorialStep].touch}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-2">
+            <Button
+              aria-label={text.tutorialBack}
+              disabled={tutorialStep === 0}
+              onClick={() => setTutorialStep((step) => Math.max(0, step - 1))}
+              variant="secondary"
+              className="pointer-events-auto"
+            >
+              {text.tutorialBack}
+            </Button>
+            {tutorialStep < text.tutorialSteps.length - 1 ? (
+              <Button
+                aria-label={text.tutorialNext}
+                onClick={() =>
+                  setTutorialStep((step) =>
+                    Math.min(text.tutorialSteps.length - 1, step + 1),
+                  )
+                }
+                className="pointer-events-auto"
+              >
+                {text.tutorialNext}
+              </Button>
+            ) : (
+              <Button
+                aria-label={text.tutorialDone}
+                onClick={closeTutorial}
+                className="pointer-events-auto"
+              >
+                {text.tutorialDone}
+              </Button>
+            )}
+          </div>
         </section>
       )}
 

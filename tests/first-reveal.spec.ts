@@ -86,6 +86,48 @@ async function revealSafeCells(
   }
 }
 
+test("the optional tutorial appears once and can be reopened from settings", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const tutorial = page.getByRole("dialog", { name: "Sweepless-Tutorial" });
+  await expect(tutorial).toBeVisible();
+  await expect(tutorial).toContainText("Panning & Zoom");
+  await expect(tutorial).toContainText("Desktop:");
+  await expect(tutorial).toContainText("Touch:");
+
+  await tutorial.getByRole("button", { name: "Weiter" }).click();
+  await expect(tutorial).toContainText("Felder aufdecken");
+  await tutorial.getByRole("button", { name: "Weiter" }).click();
+  await expect(tutorial).toContainText("Zellen markieren");
+  await tutorial.getByRole("button", { name: "Weiter" }).click();
+  await expect(tutorial).toContainText("6/6-Freischaltung");
+
+  await tutorial.getByRole("button", { name: "Fertig" }).click();
+  await expect(tutorial).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole("dialog", { name: "Sweepless-Tutorial" })).toHaveCount(0);
+
+  const settingsToggle = page.getByRole("button", { name: "Einstellungen" });
+  await settingsToggle.click();
+  await page.getByRole("button", { name: "Tutorial erneut öffnen" }).click();
+  await expect(tutorial).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(tutorial).toHaveCount(0);
+  await expect(settingsToggle).toBeFocused();
+
+  await settingsToggle.click();
+  await page.getByRole("button", { name: "Tutorial erneut öffnen" }).click();
+  await expect(tutorial).toBeVisible();
+  await tutorial.getByRole("button", { name: "Schließen" }).click();
+  await expect(tutorial).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("dialog", { name: "Sweepless-Tutorial" })).toHaveCount(0);
+});
+
 test("the header exposes default-open statistics and a settings menu", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
@@ -125,6 +167,11 @@ test("the header exposes default-open statistics and a settings menu", async ({ 
     tutorialBox!.y,
   );
 
+  await page.getByRole("button", { name: "Schließen" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Sweepless-Tutorial" }),
+  ).toHaveCount(0);
+
   await statisticsToggle.click();
   await expect(statisticsToggle).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByLabel("Erkundungsstatistik")).toHaveCount(0);
@@ -152,10 +199,6 @@ test("the header exposes default-open statistics and a settings menu", async ({ 
   await expect(settingsToggle).toBeFocused();
   await expect(settingsToggle).toHaveAttribute("aria-expanded", "false");
 
-  await page.getByRole("button", { name: "Schließen" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Der erste Schritt ist sicher." }),
-  ).toHaveCount(0);
   await settingsToggle.click();
   await page.getByRole("button", { name: "Tutorial erneut öffnen" }).click();
   await expect(
