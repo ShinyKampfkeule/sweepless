@@ -8,9 +8,14 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  BarChart3,
+  BookOpen,
   Copy,
+  Languages,
   RotateCcw,
+  Settings,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -94,6 +99,13 @@ const translations = {
     theme: "Theme",
     dark: "Dunkel",
     light: "Hell",
+    statistics: "Statistik",
+    settings: "Einstellungen",
+    flags: "Markierungen",
+    reopenTutorial: "Tutorial erneut öffnen",
+    close: "Schließen",
+    sectorPosition: "Sektorposition",
+    zoomLevel: "Zoomstufe",
   },
   en: {
     adventure: "Your adventure starts here",
@@ -148,6 +160,13 @@ const translations = {
     theme: "Theme",
     dark: "Dark",
     light: "Light",
+    statistics: "Statistics",
+    settings: "Settings",
+    flags: "Flags",
+    reopenTutorial: "Reopen tutorial",
+    close: "Close",
+    sectorPosition: "Sector position",
+    zoomLevel: "Zoom level",
   },
 } as const;
 
@@ -326,6 +345,9 @@ export function GameBoard() {
   const [isHydrated, setIsHydrated] = useState(false);
   const [language, setLanguage] = useState<Language>("de");
   const [theme, setTheme] = useState<Theme>("dark");
+  const [statisticsOpen, setStatisticsOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(true);
   const [preferencesHydrated, setPreferencesHydrated] = useState(false);
   const text = translations[language];
   const sector = useMemo(() => sectorAtCamera(camera), [camera]);
@@ -378,7 +400,21 @@ export function GameBoard() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [language, preferencesHydrated]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setSettingsOpen(false);
+      window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [settingsOpen]);
+
   const pendingFocus = useRef<Position | null>(null);
+  const settingsToggleRef = useRef<HTMLButtonElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const pointerPositions = useRef(new Map<number, PointerPoint>());
   const gestureStart = useRef<{
@@ -652,6 +688,8 @@ export function GameBoard() {
       nextSeed,
       text.newWorldReady,
     );
+    setSettingsOpen(false);
+    window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
   }
 
   function applySeed() {
@@ -666,6 +704,8 @@ export function GameBoard() {
       return;
     }
     replaceWorld(parsed, text.seedWorldReady);
+    setSettingsOpen(false);
+    window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
   }
 
   async function copySeed() {
@@ -1225,90 +1265,112 @@ export function GameBoard() {
         )}
       </div>
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between border-b border-white/10 bg-background/80 px-4 py-3 backdrop-blur-sm">
+      <header
+        role="banner"
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-white/10 bg-background/70 px-3 py-2 backdrop-blur-md sm:px-4 sm:py-3"
+      >
         <Link
           aria-label={language === "de" ? "Sweepless Startseite" : "Sweepless home"}
-          className="pointer-events-auto flex items-center gap-3"
+          className="pointer-events-auto flex items-center gap-2 sm:gap-3"
           href="/"
         >
           <span className="flex size-10 items-center justify-center rounded-xl bg-emerald-300 text-slate-950">
             <ShieldCheck aria-hidden="true" size={21} strokeWidth={2.5} />
           </span>
-          <span className="text-xl font-bold tracking-tight text-foreground">Sweepless</span>
+          <span className="hidden text-xl font-bold tracking-tight text-foreground sm:inline">
+            Sweepless
+          </span>
         </Link>
         <div className="flex items-center gap-2">
-          <div className="relative">
+          <Button
+            aria-expanded={statisticsOpen}
+            aria-label={text.statistics}
+            onClick={() => setStatisticsOpen((open) => !open)}
+            size="icon"
+            variant="secondary"
+            className="pointer-events-auto"
+          >
+            <BarChart3 aria-hidden="true" size={18} />
+          </Button>
+          <Button
+            ref={settingsToggleRef}
+            aria-expanded={settingsOpen}
+            aria-label={text.settings}
+            onClick={() => setSettingsOpen((open) => !open)}
+            size="icon"
+            variant="secondary"
+            className="pointer-events-auto"
+          >
+            <Settings aria-hidden="true" size={18} />
+          </Button>
+        </div>
+      </header>
+
+      {statisticsOpen && (
+        <aside
+          aria-label={language === "de" ? "Erkundungsstatistik" : "Exploration statistics"}
+          className="pointer-events-none fixed left-3 right-3 top-16 z-25 mx-auto flex max-w-xl flex-wrap items-center justify-center gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-card/80 px-3 py-2 text-xs text-slate-300 shadow-lg backdrop-blur-md sm:left-4 sm:right-auto sm:mx-0 sm:justify-start sm:px-4"
+        >
+          <span>{text.solved}: {solvedSectors.size}</span>
+          <span>{text.revealed}: {revealed.size}</span>
+          <span>{text.hits}: {mineHits}</span>
+          <span>{text.flags}: {flagged.size}</span>
+          <span>
+            {text.sector}: <span aria-label={text.sectorPosition}>{sector.x}, {sector.y}</span>
+          </span>
+          <span>
+            {text.zoom}: <span aria-label={text.zoomLevel}>{Math.round(zoom * 100)} %</span>
+          </span>
+        </aside>
+      )}
+
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={text.settings}
+          className="fixed right-3 top-16 z-40 w-[calc(100%-1.5rem)] max-w-sm rounded-2xl border border-white/10 bg-card/95 p-4 shadow-2xl backdrop-blur-xl sm:right-4"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-bold text-foreground">{text.settings}</h2>
+            <Button
+              aria-label={text.close}
+              onClick={() => {
+                setSettingsOpen(false);
+                window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
+              }}
+              size="icon"
+              variant="secondary"
+            >
+              <X aria-hidden="true" size={18} />
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
             <Button
               aria-label={`${text.language}: ${language === "de" ? text.german : text.english}`}
-              onPointerDown={() => {
-                const nextLanguage = language === "de" ? "en" : "de";
-                document.documentElement.lang = nextLanguage;
-                window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLanguage);
-              }}
               onClick={() => {
                 const nextLanguage = language === "de" ? "en" : "de";
                 setLanguage(nextLanguage);
                 document.documentElement.lang = nextLanguage;
                 window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLanguage);
               }}
-              size="sm"
               variant="secondary"
-              className="pointer-events-auto"
             >
+              <Languages aria-hidden="true" size={16} />
               {language === "de" ? "DE" : "EN"}
             </Button>
-          </div>
-          <Button
-            aria-label={`${text.theme}: ${theme === "dark" ? text.dark : text.light}`}
-            onClick={() => {
-              const nextTheme = theme === "dark" ? "light" : "dark";
-              setTheme(nextTheme);
-              document.documentElement.dataset.theme = nextTheme;
-              window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-            }}
-            size="sm"
-            variant="secondary"
-            className="pointer-events-auto"
-          >
-            {theme === "dark" ? text.dark : text.light}
-          </Button>
-        </div>
-      </header>
-
-      <section className="pointer-events-none absolute left-4 right-4 top-[4.5rem] z-20 mx-auto flex max-h-[calc(100dvh-6rem)] w-auto max-w-xl flex-col items-center overflow-y-auto rounded-2xl border border-white/10 bg-card/70 p-4 text-center shadow-xl backdrop-blur-md sm:left-8 sm:right-auto sm:top-20 sm:max-h-[calc(100dvh-6rem)] sm:w-[min(100%-4rem,34rem)] sm:p-5">
-        <p className="mb-3 hidden text-xs font-bold uppercase tracking-[0.24em] text-emerald-300 sm:block">
-          {text.adventure}
-        </p>
-        <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-4xl">
-          {text.heading}
-        </h1>
-        <p className="mt-3 hidden max-w-md text-sm leading-6 text-slate-400 sm:block sm:text-base">
-          {text.intro}
-        </p>
-
-        <div className="mt-3 w-full rounded-2xl border border-white/10 bg-card/90 px-4 py-3 text-left sm:mt-8 sm:px-5">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-                {text.sector}
-              </p>
-              <p className="mt-1 text-sm font-semibold text-slate-200">
-                <span aria-label="Sektorposition">
-                  {sector.x}, {sector.y}
-                </span>
-                <span className="mx-2 text-slate-600">·</span>
-                {text.sectorCells}
-              </p>
-            </div>
             <Button
-              aria-label={text.newWorld}
-              className="pointer-events-auto shrink-0"
-              disabled={!isHydrated}
-              onClick={startNewWorld}
-              size="icon"
+              aria-label={`${text.theme}: ${theme === "dark" ? text.dark : text.light}`}
+              onClick={() => {
+                const nextTheme = theme === "dark" ? "light" : "dark";
+                setTheme(nextTheme);
+                document.documentElement.dataset.theme = nextTheme;
+                window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+              }}
               variant="secondary"
             >
-              <RotateCcw aria-hidden="true" size={18} />
+              {theme === "dark" ? text.dark : text.light}
             </Button>
           </div>
 
@@ -1317,7 +1379,7 @@ export function GameBoard() {
               <span className="sr-only">Seed</span>
               <input
                 id="seed"
-                className="pointer-events-auto h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-slate-200 outline-none focus:border-emerald-300"
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-slate-200 outline-none focus:border-emerald-300 focus:ring-2 focus:ring-emerald-300"
                 disabled={!isHydrated}
                 inputMode="numeric"
                 onChange={(event) =>
@@ -1331,17 +1393,15 @@ export function GameBoard() {
             </label>
             <Button
               aria-label={text.applySeed}
-              className="pointer-events-auto"
               disabled={!isHydrated}
               onClick={applySeed}
               size="sm"
               variant="secondary"
             >
-              Laden
+              {text.applySeed}
             </Button>
             <Button
               aria-label={text.copySeed}
-              className="pointer-events-auto"
               disabled={!isHydrated}
               onClick={copySeed}
               size="icon"
@@ -1350,21 +1410,57 @@ export function GameBoard() {
               <Copy aria-hidden="true" size={16} />
             </Button>
           </div>
+
+          <div className="mt-3 grid gap-2">
+            <Button
+              aria-label={text.newWorld}
+              disabled={!isHydrated}
+              onClick={startNewWorld}
+              variant="secondary"
+            >
+              <RotateCcw aria-hidden="true" size={16} />
+              {text.newWorld}
+            </Button>
+            <Button
+              aria-label={text.reopenTutorial}
+              onClick={() => {
+                setTutorialOpen(true);
+                setSettingsOpen(false);
+                window.requestAnimationFrame(() => settingsToggleRef.current?.focus());
+              }}
+              variant="secondary"
+            >
+              <BookOpen aria-hidden="true" size={16} />
+              {text.reopenTutorial}
+            </Button>
+          </div>
         </div>
+      )}
 
-        <p className="mt-3 text-xs text-slate-500">
-          {text.zoom}: <span aria-label="Zoomstufe">{Math.round(zoom * 100)} %</span>
-        </p>
-
-        <div
-          aria-label={language === "de" ? "Erkundungsstatistik" : "Exploration statistics"}
-          className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-400"
+      {tutorialOpen && (
+        <section className="pointer-events-none fixed left-3 right-3 top-16 z-20 mx-auto flex max-h-[calc(100dvh-6rem)] max-w-xl flex-col items-center overflow-y-auto rounded-2xl border border-white/10 bg-card/70 p-4 text-center shadow-xl backdrop-blur-md sm:left-4 sm:right-auto sm:top-28 sm:max-h-[calc(100dvh-8rem)] sm:w-[min(100%-2rem,34rem)] sm:p-5">
+        <Button
+          aria-label={text.close}
+          onClick={() => setTutorialOpen(false)}
+          size="icon"
+          variant="secondary"
+          className="pointer-events-auto absolute right-3 top-3"
         >
-          <span>{text.solved}: {solvedSectors.size}</span>
-          <span>{text.revealed}: {revealed.size}</span>
-          <span>{text.hits}: {mineHits}</span>
-        </div>
+          <X aria-hidden="true" size={16} />
+        </Button>
+        <p className="mb-3 hidden text-xs font-bold uppercase tracking-[0.24em] text-emerald-300 sm:block">
+          {text.adventure}
+        </p>
+        <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-4xl">
+          {text.heading}
+        </h1>
+        <p className="mt-3 hidden max-w-md text-sm leading-6 text-slate-400 sm:block sm:text-base">
+          {text.intro}
+        </p>
+        </section>
+      )}
 
+      <div className="pointer-events-none fixed left-3 top-28 z-20 w-[calc(100%-1.5rem)] max-w-sm sm:left-4">
         {(currentSectorLocked || currentSectorUnlocked) && (
           <div
             aria-label={text.unlockProgress}
@@ -1438,10 +1534,10 @@ export function GameBoard() {
           {text.controlHint}
         </p>
 
-        <p className="mt-auto pt-10 text-xs text-slate-600">
+        <p className="pt-10 text-xs text-slate-600">
           {text.footerTagline}
         </p>
-      </section>
+      </div>
       <p
         aria-live="polite"
         className="pointer-events-none absolute inset-x-4 bottom-3 z-20 mx-auto max-w-xl rounded-lg bg-background/70 px-3 py-2 text-center text-sm font-medium text-emerald-200 backdrop-blur-sm sm:left-8 sm:right-auto sm:inset-x-auto sm:text-left"

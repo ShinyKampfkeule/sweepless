@@ -6,6 +6,18 @@ import {
   type Position,
 } from "../src/lib/world";
 
+async function openSettings(page: Page) {
+  const settingsToggle = page.getByRole("button", {
+    name: /Einstellungen|Settings/,
+  });
+  if ((await settingsToggle.getAttribute("aria-expanded")) !== "true") {
+    await settingsToggle.click();
+  }
+  await expect(
+    page.getByRole("dialog", { name: /Einstellungen|Settings/ }),
+  ).toBeVisible();
+}
+
 async function panCamera(page: Page, xOffset: number, yOffset: number) {
   const positionLabel = page.getByLabel("Sektorposition");
   const [currentX, currentY] = (await positionLabel.innerText())
@@ -73,6 +85,67 @@ async function revealSafeCells(
     }
   }
 }
+
+test("the header exposes default-open statistics and a settings menu", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveAttribute("data-hydrated", "true");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+  const header = page.getByRole("banner");
+  await expect(header).toBeVisible();
+  await expect(header).toHaveCSS("position", "fixed");
+
+  const statisticsToggle = page.getByRole("button", { name: "Statistik" });
+  await expect(statisticsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByLabel("Erkundungsstatistik")).toBeVisible();
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Gelöste Sektoren:",
+  );
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Aufgedeckte Zellen:",
+  );
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Minentreffer:",
+  );
+  await expect(page.getByLabel("Erkundungsstatistik")).toContainText(
+    "Markierungen:",
+  );
+  await expect(page.getByLabel("Sektorposition")).toBeVisible();
+  await expect(page.getByLabel("Zoomstufe")).toBeVisible();
+
+  await statisticsToggle.click();
+  await expect(statisticsToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByLabel("Erkundungsstatistik")).toHaveCount(0);
+
+  const settingsToggle = page.getByRole("button", { name: "Einstellungen" });
+  await expect(settingsToggle).toHaveAttribute("aria-expanded", "false");
+  await settingsToggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(settingsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("dialog", { name: "Einstellungen" })).toBeVisible();
+  expect(
+    await settingsToggle.evaluate((element) => element.matches(":focus-visible")),
+  ).toBe(true);
+
+  await page.getByRole("button", { name: "Seed kopieren" }).click();
+  await expect(page.locator("p[role=status]")).toContainText(
+    "Seed in die Zwischenablage kopiert.",
+  );
+
+  await page.keyboard.press("Escape");
+  await expect(settingsToggle).toBeFocused();
+  await expect(settingsToggle).toHaveAttribute("aria-expanded", "false");
+
+  await page.getByRole("button", { name: "Schließen" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Der erste Schritt ist sicher." }),
+  ).toHaveCount(0);
+  await settingsToggle.click();
+  await page.getByRole("button", { name: "Tutorial erneut öffnen" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Der erste Schritt ist sicher." }),
+  ).toBeVisible();
+});
 
 test("the first revealed cell in a new world is safe", async ({ page }) => {
   await page.goto("/");
@@ -288,10 +361,10 @@ test("a mine hit locks only its sector and preserves camera movement", async ({
 }) => {
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("4");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
-  await expect(seedInput).toHaveValue("4");
   await page.getByRole("button", { name: "Zelle A1, verdeckt", exact: true }).click();
 
   const safeStart = { x: 0, y: 0 };
@@ -360,10 +433,10 @@ test("six solved neighbor sectors unlock the sector", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("4");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
-  await expect(seedInput).toHaveValue("4");
   await page.getByRole("button", { name: "Zelle A1, verdeckt", exact: true }).click();
 
   const safeStart = { x: 0, y: 0 };
@@ -478,6 +551,7 @@ test("six solved neighbor sectors unlock the sector", async ({ page }) => {
 test("an empty cell starts one bounded local cascade", async ({ page }) => {
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("4");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
@@ -548,6 +622,7 @@ test("an empty cell starts one bounded local cascade", async ({ page }) => {
 test("a loaded seed is repeatable across a sector boundary", async ({ page }) => {
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("123456");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
@@ -571,6 +646,7 @@ test("a loaded seed is repeatable across a sector boundary", async ({ page }) =>
   );
 
   await page.reload();
+  await openSettings(page);
   await seedInput.fill("123456");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
   await page.getByRole("button", { name: /^Zelle J10,/ }).click();
@@ -596,6 +672,7 @@ test("a cell can be marked with the right mouse button", async ({ page }) => {
 test("keyboard users can reveal, navigate, and mark cells", async ({ page }) => {
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("2");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
@@ -1024,6 +1101,7 @@ test("a touch tap reveals a cell", async ({ page }) => {
   );
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("2");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
@@ -1040,6 +1118,7 @@ test("a touch tap reveals a cell", async ({ page }) => {
 test("reload restores the saved seed, progress, and sector", async ({ page }) => {
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("123456");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
@@ -1060,6 +1139,7 @@ test("reload restores the saved seed, progress, and sector", async ({ page }) =>
   const savedZoom = await page.getByLabel("Zoomstufe").textContent();
   await page.reload();
 
+  await openSettings(page);
   await expect(seedInput).toHaveValue("123456");
   await expect(page.getByLabel("Sektorposition")).toHaveText("1, 0");
   await expect(page.getByLabel("Zoomstufe")).toHaveText(savedZoom ?? "");
@@ -1073,6 +1153,7 @@ test("reload restores the saved seed, progress, and sector", async ({ page }) =>
 test("replacing an active world requires confirmation", async ({ page }) => {
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await seedInput.fill("4");
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
@@ -1082,6 +1163,7 @@ test("replacing an active world requires confirmation", async ({ page }) => {
     "true",
   );
 
+  await openSettings(page);
   await seedInput.fill("123456");
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
@@ -1094,7 +1176,6 @@ test("replacing an active world requires confirmation", async ({ page }) => {
   await seedInput.fill("123456");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Seed übernehmen" }).click();
-  await expect(seedInput).toHaveValue("123456");
   await expect(page.getByRole("button", { name: /^Zelle A1,/ })).toHaveAttribute(
     "aria-pressed",
     "false",
@@ -1106,6 +1187,7 @@ test("panning within a sector still requires confirmation before replacing the w
 }) => {
   await page.goto("/");
 
+  await openSettings(page);
   const seedInput = page.getByRole("textbox", { name: "Seed" });
   await expect(seedInput).toBeEnabled();
   const activeSeed = await seedInput.inputValue();
@@ -1147,6 +1229,7 @@ test("language and theme can be changed and persist", async ({ page }) => {
   });
   await page.reload();
   await expect(page.getByRole("main")).toHaveAttribute("data-hydrated", "true");
+  await openSettings(page);
 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(
@@ -1176,6 +1259,10 @@ test("language and theme can be changed and persist", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "The first step is safe." }),
   ).toBeVisible();
+  await openSettings(page);
+  await expect(
+    page.getByRole("button", { name: "Theme: Light" }),
+  ).toBeVisible();
 });
 
 test("browser language preselects English", async ({ browser }) => {
@@ -1188,6 +1275,7 @@ test("browser language preselects English", async ({ browser }) => {
     page.getByRole("heading", { name: "The first step is safe." }),
   ).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await openSettings(page);
   await expect(
     page.getByRole("button", { name: "Language: English" }),
   ).toBeVisible();
