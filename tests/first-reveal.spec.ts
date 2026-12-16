@@ -216,6 +216,11 @@ test("a mine hit locks only its sector and preserves camera movement", async ({
   ).first();
   const lockedCellName = await lockedCell.getAttribute("aria-label");
   if (!lockedCellName) throw new Error("Expected a covered cell in the locked sector.");
+  await lockedCell.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("f");
+  await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
   await lockedCell.dispatchEvent("contextmenu");
   await expect(lockedCell).toHaveAttribute("aria-label", lockedCellName);
   await lockedCell.dispatchEvent("click");
@@ -461,6 +466,12 @@ test("keyboard users can reveal, navigate, and mark cells", async ({ page }) => 
   await expect(
     page.getByRole("button", { name: "Zelle B1, markiert, verdeckt", exact: true }),
   ).toBeVisible();
+  await page.keyboard.press("f");
+  await expect(
+    page.getByRole("button", { name: "Zelle B1, verdeckt", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(nextCell).toHaveAttribute("aria-pressed", "true");
 });
 
 test("keyboard navigation continues across a sector boundary", async ({ page }) => {
@@ -474,6 +485,30 @@ test("keyboard navigation continues across a sector boundary", async ({ page }) 
   await expect(
     page.locator('[data-world-x="10"][data-world-y="0"]'),
   ).toBeFocused();
+});
+
+test("keyboard navigation follows the camera inside a sector", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 600 });
+  await page.goto("/");
+
+  await panCamera(page, 1, 0);
+  const board = page.getByRole("group", { name: "Minenwelt" });
+  await page.locator('[data-world-x="10"][data-world-y="0"]').focus();
+
+  for (let step = 0; step < 8; step += 1) {
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => {
+      const boardBounds = await board.boundingBox();
+      const activeBounds = await page.evaluate(() =>
+        document.activeElement?.getBoundingClientRect().toJSON(),
+      );
+      if (!boardBounds || !activeBounds) return false;
+      return activeBounds.right <= boardBounds.x + boardBounds.width &&
+        activeBounds.left >= boardBounds.x;
+    }).toBe(true);
+  }
 });
 
 test("dragging moves the world and the mouse wheel zooms", async ({ page }) => {

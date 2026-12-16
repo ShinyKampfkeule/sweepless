@@ -1066,9 +1066,6 @@ export function GameBoard() {
       x: Math.floor(nextPosition.x / SECTOR_SIZE),
       y: Math.floor(nextPosition.y / SECTOR_SIZE),
     };
-    const nextCell = document.querySelector<HTMLButtonElement>(
-      `[data-world-x="${nextPosition.x}"][data-world-y="${nextPosition.y}"]`,
-    );
 
     if (
       nextSector.x !== sector.x ||
@@ -1079,10 +1076,36 @@ export function GameBoard() {
       return;
     }
 
-    if (nextCell) {
-      nextCell.focus();
+    pendingFocus.current = nextPosition;
+
+    const nextCell = document.querySelector<HTMLButtonElement>(
+      `[data-world-x="${nextPosition.x}"][data-world-y="${nextPosition.y}"]`,
+    );
+    const viewportBounds = viewport.current?.getBoundingClientRect();
+    const nextCellBounds = nextCell?.getBoundingClientRect();
+    const needsHorizontalFollow =
+      xOffset !== 0 &&
+      viewportBounds &&
+      nextCellBounds &&
+      (nextCellBounds.left < viewportBounds.left ||
+        nextCellBounds.right > viewportBounds.right);
+    const needsVerticalFollow =
+      yOffset !== 0 &&
+      viewportBounds &&
+      nextCellBounds &&
+      (nextCellBounds.top < viewportBounds.top ||
+        nextCellBounds.bottom > viewportBounds.bottom);
+
+    if (!nextCell || needsHorizontalFollow || needsVerticalFollow) {
+      setCamera({
+        x: camera.x + xOffset,
+        y: camera.y + yOffset,
+      });
       return;
     }
+
+    nextCell.focus();
+    pendingFocus.current = null;
   }
 
   const currentSectorKey = positionKey(sector);
@@ -1229,6 +1252,12 @@ export function GameBoard() {
                       if (offset) {
                         event.preventDefault();
                         navigateCell(position, offset.x, offset.y);
+                      } else if (
+                        event.key === "Enter" ||
+                        event.key === " "
+                      ) {
+                        event.preventDefault();
+                        revealCell(position);
                       } else if (
                         event.key.toLowerCase() === "f" &&
                         !event.repeat
